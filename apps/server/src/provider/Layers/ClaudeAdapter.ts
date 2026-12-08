@@ -9302,9 +9302,11 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
                 cause,
               }),
           });
+          // A whole-conversation import stops at the latest finished reply, so a chat that was
+          // interrupted mid-turn still imports everything up to that point.
           const cutoffIndex =
             input.throughTurnId === undefined
-              ? messages.length - 1
+              ? messages.findLastIndex(isCompletedClaudeAssistantMessage)
               : messages.findIndex((message) => message.uuid === upToMessageId);
           if (input.throughTurnId !== undefined && cutoffIndex < 0) {
             return yield* new ProviderAdapterValidationError({
@@ -9316,33 +9318,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           }
           const completedMessages = messages.slice(0, cutoffIndex + 1);
           const lastMessage = completedMessages.at(-1);
-          const message = lastMessage?.message;
-          const stopReason =
-            message && typeof message === "object" && "stop_reason" in message
-              ? message.stop_reason
-              : undefined;
-          const content =
-            message && typeof message === "object" && "content" in message
-              ? message.content
-              : undefined;
-          const legacyTextOnly =
-            stopReason === undefined &&
-            ((typeof content === "string" && content.trim().length > 0) ||
-              (Array.isArray(content) &&
-                content.length > 0 &&
-                content.every((block) => block?.type === "text")));
-          const hasPendingToolUse =
-            Array.isArray(content) && content.some((block) => block?.type === "tool_use");
-          // Missing legacy metadata is different from an explicit unfinished
-          // stream (null) or tool-use boundary. Token exhaustion is terminal too.
-          if (
-            lastMessage?.type !== "assistant" ||
-            hasPendingToolUse ||
-            (!legacyTextOnly &&
-              stopReason !== "end_turn" &&
-              stopReason !== "stop_sequence" &&
-              stopReason !== "max_tokens")
-          ) {
+          if (!lastMessage || !isCompletedClaudeAssistantMessage(lastMessage)) {
             return yield* new ProviderAdapterValidationError({
               provider: PROVIDER,
               operation: "forkThread",
@@ -9844,6 +9820,36 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
 }
 
 export const ClaudeAdapterLive = Layer.effect(ClaudeAdapter, makeClaudeAdapter());
+
+/**
+ * A transcript message that ends a finished assistant turn: no pending tool call, and a terminal
+ * stop reason. Missing legacy metadata on a text-only reply is finished too; an explicit unfinished
+ * stream (null) is not. Token exhaustion is terminal.
+ */
+function isCompletedClaudeAssistantMessage(entry: SessionMessage): boolean {
+  // A subagent's reply inside a still-running tool call is not a main-thread stopping point.
+  if (entry.type !== "assistant" || entry.parent_tool_use_id) return false;
+  const message = entry.message;
+  const stopReason =
+    message && typeof message === "object" && "stop_reason" in message
+      ? message.stop_reason
+      : undefined;
+  const content =
+    message && typeof message === "object" && "content" in message ? message.content : undefined;
+  if (Array.isArray(content) && content.some((block) => block?.type === "tool_use")) return false;
+  const legacyTextOnly =
+    stopReason === undefined &&
+    ((typeof content === "string" && content.trim().length > 0) ||
+      (Array.isArray(content) &&
+        content.length > 0 &&
+        content.every((block) => block?.type === "text")));
+  return (
+    legacyTextOnly ||
+    stopReason === "end_turn" ||
+    stopReason === "stop_sequence" ||
+    stopReason === "max_tokens"
+  );
+}
 
 export function makeClaudeAdapterLive(options?: ClaudeAdapterLiveOptions) {
   return Layer.effect(ClaudeAdapter, makeClaudeAdapter(options));

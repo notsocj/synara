@@ -12981,6 +12981,65 @@ describe("ClaudeAdapterLive forkThread", () => {
     }).pipe(Effect.provide(layer));
   });
 
+  it.effect("imports an interrupted conversation through its latest finished reply", () => {
+    const forkNativeSession = vi.fn(async () => ({ sessionId: "independent-copy" }));
+    const layer = makeClaudeAdapterLive({
+      forkNativeSession,
+      readNativeSessionMessages: async () => [
+        {
+          type: "assistant",
+          uuid: "finished-uuid",
+          session_id: SOURCE_SESSION_ID,
+          message: { stop_reason: "end_turn", content: [{ type: "text", text: "Done" }] },
+          parent_tool_use_id: null,
+          parent_agent_id: null,
+        },
+        {
+          type: "user",
+          uuid: "next-prompt-uuid",
+          session_id: SOURCE_SESSION_ID,
+          message: { content: "Keep going" },
+          parent_tool_use_id: null,
+          parent_agent_id: null,
+        },
+        {
+          type: "assistant",
+          uuid: "subagent-uuid",
+          session_id: SOURCE_SESSION_ID,
+          message: { stop_reason: "end_turn", content: [{ type: "text", text: "Sub-task done" }] },
+          parent_tool_use_id: "pending-task",
+          parent_agent_id: null,
+        },
+        {
+          type: "assistant",
+          uuid: "interrupted-uuid",
+          session_id: SOURCE_SESSION_ID,
+          message: { stop_reason: null, content: [{ type: "tool_use", id: "pending-task" }] },
+          parent_tool_use_id: null,
+          parent_agent_id: null,
+        },
+      ],
+    }).pipe(
+      Layer.provideMerge(ServerConfig.layerTest("/tmp/claude-adapter-test", "/tmp")),
+      Layer.provideMerge(NodeServices.layer),
+    );
+    return Effect.gen(function* () {
+      const adapter = yield* ClaudeAdapter;
+      yield* adapter.forkThread!({
+        sourceThreadId: THREAD_ID,
+        threadId: RESUME_THREAD_ID,
+        sourceCwd: "/repo/source",
+        sourceResumeCursor: { resume: SOURCE_SESSION_ID },
+        runtimeMode: "full-access",
+        requireCompletedSource: true,
+      });
+      assert.deepEqual(forkNativeSession.mock.calls[0], [
+        SOURCE_SESSION_ID,
+        { dir: "/repo/source", upToMessageId: "finished-uuid" },
+      ]);
+    }).pipe(Effect.provide(layer));
+  });
+
   function makeForkLayer(
     forkNativeSession: NonNullable<ClaudeAdapterLiveOptions["forkNativeSession"]>,
   ) {
