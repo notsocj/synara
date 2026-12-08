@@ -9,51 +9,62 @@ struct PairView: View {
   @State private var isScanning = false
 
   var body: some View {
-    NavigationStack {
-      VStack(spacing: 24) {
-        Image(systemName: "iphone.and.arrow.forward")
-          .font(.system(size: 56))
-          .foregroundStyle(.tint)
+    VStack(spacing: 0) {
+      Spacer()
+      VStack(spacing: 10) {
+        Text("Synara")
+          .font(.system(size: 40, weight: .semibold))
+          .tracking(-1)
+          .foregroundStyle(Theme.foreground)
         Text("Pair with your Mac")
-          .font(.title.bold())
+          .font(.system(size: 20))
+          .foregroundStyle(Theme.muted)
+      }
+      Spacer()
+      VStack(spacing: 12) {
         Text("On your Mac, run `synara-pair` in Terminal and scan the code it shows. Both devices need Tailscale on.")
+          .font(.system(size: 15))
+          .foregroundStyle(Theme.muted)
           .multilineTextAlignment(.center)
-          .foregroundStyle(.secondary)
+          .padding(.bottom, 10)
 
         if DataScannerViewController.isSupported {
-          Button {
-            isScanning = true
-          } label: {
-            Label("Scan Pairing Code", systemImage: "qrcode.viewfinder")
-              .frame(maxWidth: .infinity)
+          Button { isScanning = true } label: {
+            Label { Text("Scan Pairing Code") } icon: { SolarIcon("qr", size: 22) }
+              .font(.system(size: 17, weight: .semibold))
+              .foregroundStyle(.black)
+              .frame(maxWidth: .infinity, minHeight: 54)
+              .background(Theme.foreground, in: .capsule)
           }
-          .buttonStyle(.borderedProminent)
-          .controlSize(.large)
+          .buttonStyle(PressableStyle())
         }
 
-        Button {
-          pair(UIPasteboard.general.string ?? "")
-        } label: {
-          Label("Paste Pairing Code", systemImage: "doc.on.clipboard")
-            .frame(maxWidth: .infinity)
+        // The system Paste button reads the clipboard without iOS's "Allow Paste" prompt.
+        PasteButton(payloadType: String.self) { strings in
+          pair(strings.first ?? "")
         }
-        .buttonStyle(.bordered)
+        .buttonBorderShape(.capsule)
         .controlSize(.large)
+        .tint(Theme.surfaceRaised)
 
         if let error {
           Text(error)
-            .foregroundStyle(.red)
+            .font(.system(size: 14))
+            .foregroundStyle(Theme.danger)
             .multilineTextAlignment(.center)
+            .transition(.opacity)
         }
       }
-      .padding(32)
-      .sheet(isPresented: $isScanning) {
-        QRScanner { code in
-          isScanning = false
-          pair(code)
-        }
-        .ignoresSafeArea()
+      .animation(Theme.quick, value: error)
+    }
+    .padding(.horizontal, 28)
+    .padding(.bottom, 24)
+    .sheet(isPresented: $isScanning) {
+      QRScanner { code in
+        isScanning = false
+        pair(code)
       }
+      .ignoresSafeArea()
     }
   }
 

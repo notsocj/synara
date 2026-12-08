@@ -2,10 +2,15 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<!-- Synara is dark-first; this also makes system menus and alerts dark. -->
+	<key>UIUserInterfaceStyle</key>
+	<string>Dark</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
-		<!-- The Mac is reached by its Tailscale IP; WireGuard already encrypts that link. -->
-		<key>NSAllowsLocalNetworking</key>
+		<!-- The Mac is reached over plain HTTP at its Tailscale IP; WireGuard already encrypts that link.
+		     ATS exceptions can't name an IP range, and NSAllowsLocalNetworking doesn't cover 100.64/10.
+		     Pairing.init(code:) refuses any host outside Tailscale, and the app makes no other requests. -->
+		<key>NSAllowsArbitraryLoads</key>
 		<true/>
 	</dict>
 </dict>

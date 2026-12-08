@@ -43,6 +43,14 @@ describe("mobileBridge", () => {
     expect(isBridgedPath("/")).toBe(false);
   });
 
+  it("serves chat images to GET only", () => {
+    expect(isBridgedPath("/attachments/att_v2_abc-1")).toBe(true);
+    expect(isBridgedPath("/api/local-image?path=/x.png&grant=g")).toBe(true);
+    expect(isBridgedPath("/attachments/att_1", "POST")).toBe(false);
+    expect(isBridgedPath("/attachments/objects/a.png")).toBe(false);
+    expect(isBridgedPath("/api/attachments/upload", "POST")).toBe(false);
+  });
+
   it("replaces any phone-supplied token with the desktop token", () => {
     expect(backendPath("/ws?token=evil&wsToken=x&x-synara-protocol-epoch=1", "desk")).toBe(
       "/ws?x-synara-protocol-epoch=1&token=desk",

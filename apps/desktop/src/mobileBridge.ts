@@ -3,6 +3,7 @@
 // The bridge listens only on this Mac's Tailscale address, admits only requests that
 // carry the pairing token, and forwards just the WebSocket routes to the loopback backend
 // with the desktop's own token, so the phone gets the same access as the desktop UI.
+// It also forwards the two read-only image routes the chat timeline shows.
 
 import * as Crypto from "node:crypto";
 import * as Fs from "node:fs";
@@ -50,10 +51,15 @@ export function bearerTokenMatches(authorization: string | undefined, expected: 
   return Crypto.timingSafeEqual(digest(match[1]!), digest(expected));
 }
 
-/** Only the RPC socket and its negotiation route are reachable from the phone. */
-export function isBridgedPath(rawUrl: string | undefined): boolean {
+/**
+ * The phone reaches the RPC socket and its negotiation route, plus GETs of chat images:
+ * an attachment by id, and a workspace image the socket already granted a preview of.
+ */
+export function isBridgedPath(rawUrl: string | undefined, method = "GET"): boolean {
   const pathname = new URL(rawUrl ?? "/", "http://bridge").pathname;
-  return pathname === "/ws" || pathname === "/ws/negotiate";
+  if (pathname === "/ws" || pathname === "/ws/negotiate") return true;
+  if (method !== "GET") return false;
+  return pathname === "/api/local-image" || /^\/attachments\/[A-Za-z0-9_-]+$/.test(pathname);
 }
 
 /** The request path with the phone's own credentials replaced by the desktop's token. */
@@ -144,7 +150,7 @@ export function startMobileBridge(input: {
     if (!bearerTokenMatches(request.headers.authorization, pairingToken)) {
       return "401 Unauthorized";
     }
-    if (!isBridgedPath(request.url)) return "404 Not Found";
+    if (!isBridgedPath(request.url, request.method)) return "404 Not Found";
     return input.getBackend() ?? "503 Service Unavailable";
   };
 

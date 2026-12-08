@@ -1,0 +1,334 @@
+import SwiftUI
+import SynaraKit
+import UIKit
+
+/// The paired app: one chat on screen, with a drawer of projects and chats that slides in from the left.
+struct ShellView: View {
+  @Environment(AppModel.self) private var model
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @AppStorage("selectedThreadId") private var selectedThreadId = ""
+  @State private var isDrawerOpen = false
+  @State private var drag: CGFloat = 0
+  @State private var dragState = DragState.idle
+
+  private enum DragState { case idle, tracking }
+
+  var body: some View {
+    GeometryReader { proxy in
+      let width = min(proxy.size.width * 0.84, 360)
+      let progress = drawerProgress(width: width)
+
+      ZStack(alignment: .leading) {
+        SidebarView(
+          selectedThreadId: selectedThreadId,
+          select: { open($0.id) },
+          goHome: { open("") }
+        )
+        .frame(width: width)
+        // The drawer travels a third as far as the chat, so the two read as layers.
+        .offset(x: reduceMotion ? 0 : (progress - 1) * width * 0.3)
+        .opacity(reduceMotion ? progress : 1)
+
+        let corner = RoundedRectangle(cornerRadius: 28 * min(progress, 1), style: .continuous)
+        main
+          .background {
+            corner.fill(Theme.background)
+              .shadow(color: .black.opacity(0.5 * progress), radius: 24)
+              .ignoresSafeArea()
+          }
+          .overlay {
+            corner.fill(.black.opacity(0.4 * progress))
+              .ignoresSafeArea()
+              .allowsHitTesting(isDrawerOpen)
+              .onTapGesture { setDrawer(false) }
+          }
+          .offset(x: progress * width)
+      }
+      .background(Theme.sidebar)
+      .gesture(drawerDrag(width: width))
+      .sensoryFeedback(.impact(weight: .light, intensity: 0.7), trigger: isDrawerOpen)
+    }
+  }
+
+  // MARK: Main column
+
+  private var selectedThread: ThreadSummary? { model.shell.threads[selectedThreadId] }
+
+  private var main: some View {
+    ZStack {
+        if let thread = selectedThread, let connection = model.connection {
+          ThreadView(model: ThreadModel(
+            threadId: thread.id, workspaceRoot: model.shell.projects[thread.projectId]?.workspaceRoot,
+            connection: connection))
+            // A new connection or a new chat gets a fresh subscription.
+            .id("\(thread.id)-\(ObjectIdentifier(connection).hashValue)")
+            .transition(.opacity)
+        } else {
+          HomeView(open: { open($0.id) })
+            .transition(.opacity)
+        }
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .animation(Theme.quick, value: selectedThreadId)
+    // The chat scrolls under the bar and blurs out instead of meeting a hard edge.
+    .safeAreaInset(edge: .top, spacing: 0) {
+      TopBar(
+        title: selectedThread?.title,
+        subtitle: selectedThread.flatMap { model.shell.projects[$0.projectId]?.title },
+        status: model.status,
+        openDrawer: { setDrawer(true) }
+      )
+      .background { EdgeBlur().padding(.bottom, -36) }
+    }
+  }
+
+  // MARK: Drawer
+
+  private func open(_ threadId: String) {
+    selectedThreadId = threadId
+    setDrawer(false)
+  }
+
+  private func setDrawer(_ open: Bool) {
+    if open { dismissKeyboard() }
+    withAnimation(reduceMotion ? Theme.quick : Theme.drawerSpring) { isDrawerOpen = open }
+  }
+
+  private func drawerProgress(width: CGFloat) -> CGFloat {
+    var x = (isDrawerOpen ? width : 0) + (dragState == .tracking ? drag : 0)
+    // Past the open edge the drawer resists instead of hitting a wall.
+    if x > width { x = width + (x - width) * 0.12 }
+    return max(0, x) / width
+  }
+
+  private func drawerDrag(width: CGFloat) -> DrawerPan {
+    DrawerPan(
+      // Only a mostly horizontal pan toward the closed side claims the touch; anything else scrolls.
+      shouldBegin: { velocity in
+        abs(velocity.x) > abs(velocity.y) * 1.3 && (isDrawerOpen ? velocity.x < 0 : velocity.x > 0)
+      },
+      onChanged: { translation in
+        if dragState != .tracking {
+          dragState = .tracking
+          dismissKeyboard()
+        }
+        drag = translation
+      },
+      onEnded: { translation, velocityX in
+        let base: CGFloat = isDrawerOpen ? width : 0
+        let current = min(max(base + translation, 0), width)
+        // A quick flick decides, not only how far the finger went.
+        let projected = base + translation + velocityX * 0.2
+        let shouldOpen = projected > width / 2
+        let target: CGFloat = shouldOpen ? width : 0
+        let remaining = target - current
+        let velocity = abs(remaining) > 1 ? min(max(velocityX / remaining, 0), 12) : 0
+        let animation: Animation =
+          reduceMotion ? Theme.quick : .interpolatingSpring(duration: 0.34, bounce: 0, initialVelocity: velocity)
+        withAnimation(animation) {
+          isDrawerOpen = shouldOpen
+          drag = 0
+          dragState = .idle
+        }
+      }
+    )
+  }
+
+  private func dismissKeyboard() {
+    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+  }
+}
+
+/// A UIKit pan for the drawer. Unlike a SwiftUI drag, once it begins it cancels the touch for
+/// whatever is under the finger, so swiping across a chat row doesn't also open that chat.
+struct DrawerPan: UIGestureRecognizerRepresentable {
+  let shouldBegin: (CGPoint) -> Bool
+  let onChanged: (CGFloat) -> Void
+  let onEnded: (_ translation: CGFloat, _ velocity: CGFloat) -> Void
+
+  func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+    let pan = UIPanGestureRecognizer()
+    pan.delegate = context.coordinator
+    return pan
+  }
+
+  func updateUIGestureRecognizer(_ recognizer: UIPanGestureRecognizer, context: Context) {
+    context.coordinator.shouldBegin = shouldBegin
+  }
+
+  func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+
+  func handleUIGestureRecognizerAction(_ recognizer: UIPanGestureRecognizer, context: Context) {
+    let view = recognizer.view
+    switch recognizer.state {
+    case .began, .changed:
+      onChanged(recognizer.translation(in: view).x)
+    case .ended, .cancelled, .failed:
+      onEnded(recognizer.translation(in: view).x, recognizer.velocity(in: view).x)
+    default:
+      break
+    }
+  }
+
+  final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+    var shouldBegin: (CGPoint) -> Bool = { _ in false }
+
+    func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+      guard let pan = recognizer as? UIPanGestureRecognizer else { return false }
+      return shouldBegin(pan.velocity(in: pan.view))
+    }
+
+    /// Vertical scrolling must wait for the drawer pan to decline a mostly horizontal swipe.
+    func gestureRecognizer(
+      _ recognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer
+    ) -> Bool {
+      other.view is UIScrollView
+    }
+  }
+}
+
+// MARK: - Top bar
+
+private struct TopBar: View {
+  @Environment(AppModel.self) private var model
+  let title: String?
+  let subtitle: String?
+  let status: AppModel.Status
+  let openDrawer: () -> Void
+
+  var body: some View {
+    HStack(spacing: 12) {
+      Button(action: openDrawer) {
+        CircleButtonLabel { DrawerGlyph() }
+      }
+      .buttonStyle(PressableStyle(scale: 0.92))
+      .accessibilityLabel("Projects and chats")
+
+      VStack(spacing: 1) {
+        if let title {
+          Text(title)
+            .font(.system(size: 16, weight: .semibold))
+            .foregroundStyle(Theme.foreground)
+          if let subtitle {
+            Text(subtitle).font(.system(size: 12)).foregroundStyle(Theme.muted)
+          }
+        }
+      }
+      .lineLimit(1)
+      .frame(maxWidth: .infinity)
+      .contentTransition(.opacity)
+      .animation(Theme.quick, value: title)
+
+      Menu {
+        Button { Task { await model.connect() } } label: { Label("Reconnect", image: "solar-refresh") }
+        Button(role: .destructive) { model.unpair() } label: { Label("Unpair This iPhone", image: "solar-unpair") }
+      } label: {
+        CircleButtonLabel {
+          SolarIcon("more", size: 22)
+        }
+        .overlay(alignment: .topTrailing) {
+          if status != .connected {
+            Circle()
+              .fill(status == .connecting ? Theme.warning : Theme.danger)
+              .frame(width: 10, height: 10)
+              .overlay(Circle().strokeBorder(Theme.background, lineWidth: 2))
+              .transition(.scale(scale: 0.6).combined(with: .opacity))
+          }
+        }
+        .animation(Theme.quick, value: status)
+      }
+      .accessibilityLabel(status == .connected ? "More" : "More, not connected")
+    }
+    .padding(.horizontal, 16)
+    .padding(.vertical, 6)
+  }
+}
+
+// MARK: - Home
+
+/// Shown when no chat is open: a greeting and the chats you were last in.
+private struct HomeView: View {
+  @Environment(AppModel.self) private var model
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  let open: (ThreadSummary) -> Void
+  @State private var appeared = false
+
+  private var recent: [ThreadSummary] { Array(model.shell.recentThreads.prefix(3)) }
+
+  var body: some View {
+    VStack(spacing: 28) {
+      VStack(spacing: 6) {
+        Text("Welcome back")
+          .font(.system(size: 22, weight: .semibold))
+          .foregroundStyle(Theme.foreground)
+        Text("Where should we pick up?")
+          .font(.system(size: 20))
+          .foregroundStyle(Theme.muted)
+      }
+      .opacity(appeared ? 1 : 0)
+      .offset(y: appeared || reduceMotion ? 0 : 8)
+
+      if model.shell.threads.isEmpty {
+        ProgressView().tint(Theme.muted)
+      } else {
+        VStack(spacing: 8) {
+          ForEach(Array(recent.enumerated()), id: \.element.id) { index, thread in
+            Button { open(thread) } label: {
+              RecentCard(thread: thread, project: model.shell.projects[thread.projectId]?.title)
+            }
+            .buttonStyle(PressableStyle())
+            .opacity(appeared ? 1 : 0)
+            .offset(y: appeared || reduceMotion ? 0 : 10)
+            .animation(Theme.enter.delay(0.06 + Double(index) * 0.05), value: appeared)
+          }
+        }
+        .padding(.horizontal, 20)
+      }
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .padding(.bottom, 60)
+    .onAppear { withAnimation(Theme.enter) { appeared = true } }
+  }
+}
+
+private struct RecentCard: View {
+  let thread: ThreadSummary
+  let project: String?
+
+  var body: some View {
+    HStack(spacing: 12) {
+      VStack(alignment: .leading, spacing: 2) {
+        Text(thread.title)
+          .font(.system(size: 16, weight: .medium))
+          .foregroundStyle(Theme.foreground)
+          .lineLimit(1)
+        if let project {
+          Text(project).font(.system(size: 13)).foregroundStyle(Theme.muted).lineLimit(1)
+        }
+      }
+      Spacer(minLength: 8)
+      ThreadStatusMark(thread: thread)
+      SolarIcon("chevron-right", size: 16)
+        .foregroundStyle(Theme.faint)
+    }
+    .padding(.horizontal, 16)
+    .padding(.vertical, 13)
+    .background(Theme.surface, in: .rect(cornerRadius: 18, style: .continuous))
+    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Theme.border))
+  }
+}
+
+/// Orange hand while a chat waits on you; a breathing dot while it works.
+struct ThreadStatusMark: View {
+  let thread: ThreadSummary
+
+  var body: some View {
+    if thread.hasPendingApprovals == true {
+      SolarIcon("shield", size: 16)
+        .foregroundStyle(Theme.warning)
+        .accessibilityLabel("Waiting for approval")
+    } else if thread.isRunning {
+      PulseDot(size: 7).accessibilityLabel("Working")
+    }
+  }
+}

@@ -77,3 +77,81 @@ private func json(_ text: String) throws -> JSONValue {
     try? json(#"[{"_tag":"Fail","error":{"_tag":"OrchestrationDispatchCommandError","message":"Thread is busy"}}]"#))
   #expect(message == "Thread is busy")
 }
+
+@Test func `a held message shows its cache review until Synara clears it`() throws {
+  var state = ThreadState()
+  try state.apply(
+    json(
+      #"{"kind":"snapshot","snapshot":{"thread":{"id":"t","projectId":"p","title":"T","runtimeMode":"full-access","messages":[],"activities":[],"session":null,"latestTurn":null,"claudeCacheReview":null}}}"#
+    ))
+  #expect(state.cacheReview == nil)
+  try state.apply(
+    json(
+      #"{"kind":"event","event":{"type":"thread.claude-cache-set","payload":{"threadId":"t","review":{"reviewId":"r","messageId":"m","sourceEventSequence":3,"status":"pending","createdAt":"2026-12-08T15:24:05Z","assessment":{"contextTokens":133099,"state":"likely-expired"}}}}}"#
+    ))
+  #expect(state.cacheReview?.isActionable == true)
+  #expect(state.cacheReview?.assessment.contextTokens == 133099)
+  let command = Command.respond(to: try #require(state.cacheReview), threadId: "t", decision: .compact)
+  #expect(command["type"]?.string == "thread.claude-cache.respond")
+  #expect(command["decision"]?.string == "compact")
+  try state.apply(json(#"{"kind":"event","event":{"type":"thread.claude-cache-set","payload":{"threadId":"t","review":null}}}"#))
+  #expect(state.cacheReview == nil)
+}
+
+@Test func `a tool call splits the reply and sits where it ran`() throws {
+  var thread = ThreadState()
+  func delta(_ text: String, at time: String, newSegment: Bool = false) throws -> JSONValue {
+    let start = newSegment ? #","segmentStartedAt":"\#(time)""# : ""
+    return try json(
+      #"{"kind":"event","event":{"type":"thread.message-sent","payload":{"threadId":"t","messageId":"m","role":"assistant","text":"\#(text)","turnId":"u","streaming":true,"createdAt":"2026-12-08T00:00:01Z","updatedAt":"\#(time)"\#(start)}}}"#
+    )
+  }
+  func tool(_ id: String, _ kind: String, status: String, at time: String) throws -> JSONValue {
+    try json(
+      #"{"kind":"event","event":{"type":"thread.activity-appended","payload":{"threadId":"t","activity":{"id":"\#(id)","tone":"tool","kind":"\#(kind)","summary":"Command run","payload":{"itemType":"command_execution","status":"\#(status)","title":"Command run","detail":"Bash: date","data":{"toolCallId":"c1","toolName":"Bash","rawOutput":{"output":"Tue"}}},"turnId":"u","createdAt":"\#(time)"}}}}"#
+    )
+  }
+  try thread.apply(delta("Checking. ", at: "2026-12-08T00:00:01Z"))
+  try thread.apply(tool("a1", "tool.started", status: "inProgress", at: "2026-12-08T00:00:02Z"))
+  try thread.apply(tool("a2", "tool.completed", status: "completed", at: "2026-12-08T00:00:03Z"))
+  try thread.apply(delta("It is Tuesday.", at: "2026-12-08T00:00:04Z", newSegment: true))
+
+  #expect(thread.toolCalls.count == 1)
+  #expect(thread.toolCalls.first?.status == "completed")
+  #expect(thread.toolCalls.first?.detail == "date")
+  #expect(thread.toolCalls.first?.output == "Tue")
+  #expect(thread.timeline.map(\.id) == ["m#0", "tool-c1", "m#1"])
+  #expect(thread.messages.first?.text == "Checking. It is Tuesday.")
+
+  // The final text matches the segments, so the split survives completion.
+  try thread.apply(
+    json(
+      #"{"kind":"event","event":{"type":"thread.message-sent","payload":{"threadId":"t","messageId":"m","role":"assistant","text":"","turnId":"u","streaming":false,"createdAt":"2026-12-08T00:00:01Z","updatedAt":"2026-12-08T00:00:05Z"}}}"#
+    ))
+  #expect(thread.timeline.map(\.id) == ["m#0", "tool-c1", "m#1"])
+}
+
+@Test func `cache review heading matches the desktop`() throws {
+  let review = try json(
+    #"{"reviewId":"r","messageId":"m","status":"pending","error":null,"createdAt":"2026-12-08T15:24:04Z","assessment":{"contextTokens":133412,"lastResponseAt":"2026-12-08T13:19:00Z"}}"#
+  ).decode(CacheReview.self)
+  #expect(review.title == "This session is 2 hours 5 min old and 133k tokens.")
+  #expect(CacheReview.tokens(4_250) == "4.3k")
+  #expect(CacheReview.duration(30) == "less than a minute")
+}
+
+@Test func `file references become links, code stays code`() {
+  #expect(FileLinks.linkify("See `src/app.ts:12`.") == "See [`src/app.ts:12`](src/app.ts:12).")
+  #expect(FileLinks.linkify("Edit `Package.swift` now") == "Edit [`Package.swift`](Package.swift) now")
+  // Not files: no slash and not a known extension.
+  #expect(FileLinks.linkify("Call `console.log` here") == "Call `console.log` here")
+  // Already a link, and fenced code, are left alone.
+  #expect(FileLinks.linkify("[`a/b.ts`](a/b.ts)") == "[`a/b.ts`](a/b.ts)")
+  #expect(FileLinks.linkify("```\n`a/b.ts`\n```") == "```\n`a/b.ts`\n```")
+  #expect(
+    FileLinks.linkify("I updated [plan.md](/Users/me/Work - Code/plan.md).")
+      == "I updated [plan.md](/Users/me/Work%20-%20Code/plan.md).")
+  #expect(FileLinks.linkify(#"[site](https://x.com "Title")"#) == #"[site](https://x.com "Title")"#)
+  #expect(FileLinks.path("/Users/me/Work%20-%20Code/plan.md:12") == "/Users/me/Work - Code/plan.md")
+  #expect(FileLinks.path("src/a.ts#L4") == "src/a.ts")
+}

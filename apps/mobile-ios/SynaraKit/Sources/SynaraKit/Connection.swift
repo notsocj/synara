@@ -110,6 +110,16 @@ public final class Connection {
     _ = try await call("orchestration.dispatchCommand", payload: command)
   }
 
+  /// GETs a bridged HTTP route (chat images) with the pairing token.
+  public func get(_ path: String, query: [URLQueryItem] = []) async throws -> Data {
+    guard var components = URLComponents(string: pairing.httpBase + path) else { throw URLError(.badURL) }
+    if !query.isEmpty { components.queryItems = query }
+    guard let url = components.url else { throw URLError(.badURL) }
+    let (data, response) = try await URLSession.shared.data(for: authorized(url))
+    guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+    return data
+  }
+
   // MARK: - Internals
 
   private func authorized(_ url: URL) -> URLRequest {

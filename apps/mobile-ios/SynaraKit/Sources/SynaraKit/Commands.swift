@@ -54,4 +54,20 @@ public enum Command {
     if let turnId { command["turnId"] = .string(turnId) }
     return .object(command)
   }
+
+  public enum CacheDecision: String, Sendable {
+    case compact, `continue`, cancel
+  }
+
+  public static func respond(to review: CacheReview, threadId: String, decision: CacheDecision) -> JSONValue {
+    [
+      "type": "thread.claude-cache.respond",
+      "commandId": newId(),
+      "threadId": .string(threadId),
+      "messageId": .string(review.messageId),
+      "reviewId": .string(review.reviewId),
+      "decision": .string(decision.rawValue),
+      "createdAt": now(),
+    ]
+  }
 }

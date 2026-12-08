@@ -6,14 +6,17 @@ import SynaraKit
 @Observable
 final class ThreadModel {
   let threadId: String
+  /// The project folder, for opening files the agent mentions.
+  let workspaceRoot: String?
   private(set) var state = ThreadState()
   private(set) var error: String?
   var draft = ""
   private(set) var isSending = false
   private let connection: Connection
 
-  init(threadId: String, connection: Connection) {
+  init(threadId: String, workspaceRoot: String?, connection: Connection) {
     self.threadId = threadId
+    self.workspaceRoot = workspaceRoot
     self.connection = connection
   }
 
@@ -43,8 +46,52 @@ final class ThreadModel {
     await run(Command.respond(to: approval, threadId: threadId, decision: decision))
   }
 
+  func respond(to review: CacheReview, _ decision: Command.CacheDecision) async {
+    await run(Command.respond(to: review, threadId: threadId, decision: decision))
+  }
+
   func stop() async {
     await run(Command.interrupt(threadId: threadId, turnId: state.session?.activeTurnId))
+  }
+
+  // MARK: Images and files
+
+  /// An image the user attached, served by the bridge.
+  func attachmentData(_ id: String) async throws -> Data {
+    try await connection.get("/attachments/\(id)")
+  }
+
+  /// An image a reply shows: from the web, or a file on the Mac the socket grants a preview of.
+  func imageData(source: String) async throws -> Data {
+    if let url = URL(string: source), url.scheme == "https" || url.scheme == "http" {
+      return try await URLSession.shared.data(from: url).0
+    }
+    let path = FileLinks.path(source)
+    let grant = try await connection.call(
+      "projects.createLocalFilePreviewGrant", payload: ["path": .string(path), "threadId": .string(threadId)])
+    guard let token = grant["grant"]?.string else { throw URLError(.userAuthenticationRequired) }
+    return try await connection.get(
+      "/api/local-image",
+      query: [.init(name: "path", value: grant["canonicalPath"]?.string ?? path), .init(name: "grant", value: token)])
+  }
+
+  /// The text of a file the agent mentioned, read from its project.
+  func readFile(_ reference: String) async throws -> String {
+    let path = FileLinks.path(reference)
+    var cwd = workspaceRoot ?? "/"
+    var relative = path
+    if path.hasPrefix("/") {
+      if let root = workspaceRoot, path.hasPrefix(root.hasSuffix("/") ? root : root + "/") {
+        relative = String(path.dropFirst(root.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+      } else {
+        cwd = (path as NSString).deletingLastPathComponent
+        relative = (path as NSString).lastPathComponent
+      }
+    }
+    let result = try await connection.call(
+      "projects.readFile",
+      payload: ["cwd": .string(cwd), "relativePath": .string(relative)])
+    return result["contents"]?.string ?? ""
   }
 
   private func run(_ command: JSONValue) async {

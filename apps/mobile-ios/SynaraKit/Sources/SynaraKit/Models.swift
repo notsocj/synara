@@ -45,6 +45,49 @@ public struct Message: Decodable, Identifiable, Hashable, Sendable {
   public let turnId: String?
   public var streaming: Bool
   public let createdAt: String
+  public var attachments: [Attachment]? = nil
+  /// Runs of reply text split by tool calls, so the timeline can put each tool where it ran.
+  public var textSegments: [TextSegment]? = nil
+}
+
+public struct TextSegment: Decodable, Hashable, Sendable {
+  public let startedAt: String
+  public var text: String
+}
+
+/// An image or file sent with a message. Images are served by the bridge at `/attachments/<id>`.
+public struct Attachment: Decodable, Identifiable, Hashable, Sendable {
+  public let type: String
+  public let id: String
+  public let name: String?
+  public let mimeType: String?
+  public let sizeBytes: Int?
+  /// Quoted reply text, for `assistant-selection` attachments.
+  public let text: String?
+}
+
+/// One tool the agent ran, folded from its started/updated/completed activities.
+public struct ToolCall: Identifiable, Hashable, Sendable {
+  public let id: String
+  public var itemType: String
+  public var toolName: String?
+  public var title: String
+  public var detail: String?
+  /// `inProgress`, `completed` or `failed`.
+  public var status: String
+  public var output: String?
+  public let createdAt: String
+}
+
+/// What the chat shows, in the order it happened.
+public struct TimelineRow: Identifiable, Hashable, Sendable {
+  public enum Kind: Hashable, Sendable {
+    case message(Message, text: String)
+    case tool(ToolCall)
+  }
+  public let id: String
+  public let time: String
+  public let kind: Kind
 }
 
 public struct Activity: Decodable, Identifiable, Hashable, Sendable {
@@ -70,4 +113,58 @@ public struct ThreadDetail: Decodable, Sendable {
   public let activities: [Activity]
   public let session: Session?
   public let latestTurn: LatestTurn?
+  public let claudeCacheReview: CacheReview?
+}
+
+/// Synara holds a message when resending a long Claude chat would re-read its whole context
+/// (the prompt cache expires after an hour). The user picks how to continue.
+public struct CacheReview: Decodable, Hashable, Sendable {
+  public let reviewId: String
+  public let messageId: String
+  public let status: String
+  public let error: String?
+  public let createdAt: String?
+  public let assessment: Assessment
+
+  public struct Assessment: Decodable, Hashable, Sendable {
+    public let contextTokens: Int?
+    public let lastResponseAt: String?
+  }
+
+  /// The desktop's heading: how long the chat sat idle when the message was held, and its size.
+  public var title: String {
+    guard let tokens = assessment.contextTokens, let idle = idleSeconds else {
+      return "Claude's prompt cache likely expired"
+    }
+    return "This session is \(Self.duration(idle)) old and \(Self.tokens(tokens)) tokens."
+  }
+
+  var idleSeconds: Int? {
+    let parse = { (text: String?) in text.flatMap { try? Date($0, strategy: .iso8601) } }
+    guard let held = parse(createdAt) ?? nil, let last = parse(assessment.lastResponseAt) ?? nil else { return nil }
+    return max(0, Int(held.timeIntervalSince(last)))
+  }
+
+  static func duration(_ seconds: Int) -> String {
+    if seconds < 60 { return "less than a minute" }
+    let minutes = seconds / 60
+    if minutes < 60 { return minutes == 1 ? "1 minute" : "\(minutes) minutes" }
+    let hours = minutes / 60
+    let unit = hours == 1 ? "hour" : "hours"
+    return minutes % 60 > 0 ? "\(hours) \(unit) \(minutes % 60) min" : "\(hours) \(unit)"
+  }
+
+  static func tokens(_ value: Int) -> String {
+    // Half-up like JavaScript's toFixed, which the desktop uses.
+    let short = { (number: Double) in
+      String(format: "%.1f", (number * 10).rounded() / 10).replacingOccurrences(of: ".0", with: "")
+    }
+    if value < 1_000 { return "\(value)" }
+    if value < 10_000 { return short(Double(value) / 1_000) + "k" }
+    if value < 1_000_000 { return "\(Int((Double(value) / 1_000).rounded()))k" }
+    return short(Double(value) / 1_000_000) + "m"
+  }
+
+  /// Synara accepts a choice only while the review waits or after it failed.
+  public var isActionable: Bool { status == "pending" || status == "failed" }
 }
