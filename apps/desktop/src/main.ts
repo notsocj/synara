@@ -327,6 +327,7 @@ import {
   resolveBrowserHostPipeBackendEnv,
 } from "./browserUsePipeServer";
 import { normalizeDesktopWsUrl, resolveDesktopWsUrlFromEnv } from "./desktopWsBridge";
+import { startMobileBridge } from "./mobileBridge";
 import {
   repairBrowserProfileFromBridgeManifest,
   resolveDesktopAppDataBase,
@@ -7127,6 +7128,17 @@ async function bootstrap(browserNetworkGuardReady: Promise<void>): Promise<void>
   });
   app.once("will-quit", disposeRemoteResources);
   writeDesktopLogHeader("bootstrap ipc handlers registered");
+  try {
+    const mobileBridge = startMobileBridge({
+      homeDir: BASE_DIR,
+      getBackend: () =>
+        backendPort > 0 && backendAuthToken ? { port: backendPort, token: backendAuthToken } : null,
+      log: writeDesktopLogHeader,
+    });
+    if (mobileBridge) app.once("will-quit", () => mobileBridge.close());
+  } catch (error) {
+    writeDesktopLogHeader(`mobile bridge failed to start: ${String(error)}`);
+  }
 
   if (!backendProcess) {
     startBackend();
