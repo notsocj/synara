@@ -20,8 +20,6 @@ export interface MobileBridgeBackend {
 }
 
 export interface MobileBridgeHandle {
-  readonly host: string;
-  readonly port: number;
   close(): void;
 }
 
@@ -124,9 +122,11 @@ function refuse(socket: Duplex, status: string): void {
   socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
 }
 
+const TAILSCALE_RETRY_MS = 30_000;
+
 /**
- * Starts the bridge when `<homeDir>/mobile/bridge.json` says `{"enabled": true}` and this Mac
- * has a Tailscale address. The pairing token lives in `<homeDir>/mobile/token` (mode 0600);
+ * Starts the bridge when `<homeDir>/mobile/bridge.json` says `{"enabled": true}`. It listens
+ * once this Mac has a Tailscale address, checking again every 30 seconds until it does. The pairing token lives in `<homeDir>/mobile/token` (mode 0600);
  * delete it and restart to revoke every paired phone.
  */
 export function startMobileBridge(input: {
@@ -137,11 +137,6 @@ export function startMobileBridge(input: {
   const dir = Path.join(input.homeDir, "mobile");
   const config = readConfig(Path.join(dir, "bridge.json"));
   if (!config.enabled) return null;
-  const host = tailscaleIPv4();
-  if (!host) {
-    input.log("mobile bridge not started: no Tailscale address on this Mac");
-    return null;
-  }
   Fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const pairingToken = readOrCreateToken(Path.join(dir, "token"));
 
@@ -205,9 +200,33 @@ export function startMobileBridge(input: {
     socket.on("close", () => upstream.destroy());
   });
 
-  server.on("error", (error) => input.log(`mobile bridge error: ${error.message}`));
-  server.listen(config.port, host, () => {
-    input.log(`mobile bridge listening on ${host}:${config.port}`);
+  let retry: NodeJS.Timeout | undefined;
+  let waitingLogged = false;
+  const listen = () => {
+    retry = undefined;
+    const host = tailscaleIPv4();
+    if (!host) {
+      if (!waitingLogged) input.log("mobile bridge waiting for a Tailscale address");
+      waitingLogged = true;
+      retry = setTimeout(listen, TAILSCALE_RETRY_MS).unref();
+      return;
+    }
+    server.listen(config.port, host, () => {
+      input.log(`mobile bridge listening on ${host}:${config.port}`);
+    });
+  };
+  server.on("error", (error) => {
+    input.log(`mobile bridge error: ${error.message}`);
+    // A failed bind (address gone, port taken) leaves the server closed; try again later.
+    if (!server.listening && retry === undefined) {
+      retry = setTimeout(listen, TAILSCALE_RETRY_MS).unref();
+    }
   });
-  return { host, port: config.port, close: () => server.close() };
+  listen();
+  return {
+    close: () => {
+      clearTimeout(retry);
+      server.close();
+    },
+  };
 }
