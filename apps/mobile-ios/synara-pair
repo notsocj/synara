@@ -1,0 +1,100 @@
+#!/usr/bin/env swift
+// Shows the pairing QR code for the Synara iPhone app in a window, for two minutes.
+// The code holds this Mac's Tailscale address and the pairing token from
+// ~/.synara/mobile/token. Nothing is written to disk.
+//
+//   synara-pair                       show the QR code
+//   synara-pair --simulator           put the code on the booted iOS Simulator's clipboard instead
+//
+// To revoke every paired phone: delete ~/.synara/mobile/token and restart Synara.
+
+import AppKit
+import CoreImage
+import Foundation
+
+func fail(_ message: String) -> Never {
+  FileHandle.standardError.write(Data("synara-pair: \(message)\n".utf8))
+  exit(1)
+}
+
+func tailscaleIPv4() -> String? {
+  var list: UnsafeMutablePointer<ifaddrs>?
+  guard getifaddrs(&list) == 0 else { return nil }
+  defer { freeifaddrs(list) }
+  var cursor = list
+  while let entry = cursor?.pointee {
+    defer { cursor = entry.ifa_next }
+    guard let address = entry.ifa_addr, address.pointee.sa_family == UInt8(AF_INET) else { continue }
+    let bytes = address.withMemoryRebound(to: sockaddr_in.self, capacity: 1) {
+      withUnsafeBytes(of: $0.pointee.sin_addr.s_addr) { Array($0) }
+    }
+    if bytes[0] == 100, (64...127).contains(bytes[1]) { return bytes.map(String.init).joined(separator: ".") }
+  }
+  return nil
+}
+
+let mobileDir = FileManager.default.homeDirectoryForCurrentUser.appending(path: ".synara/mobile")
+guard let token = try? String(contentsOf: mobileDir.appending(path: "token"), encoding: .utf8)
+  .trimmingCharacters(in: .whitespacesAndNewlines), token.count >= 32
+else { fail("no pairing token yet. Turn on Tailscale and open Synara first.") }
+
+var port = 3774
+if let data = try? Data(contentsOf: mobileDir.appending(path: "bridge.json")),
+  let config = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+{
+  guard config["enabled"] as? Bool == true else { fail("the mobile bridge is off in ~/.synara/mobile/bridge.json") }
+  port = config["port"] as? Int ?? port
+}
+guard let host = tailscaleIPv4() else { fail("this Mac has no Tailscale address. Turn Tailscale on.") }
+
+let payload = String(
+  decoding: try! JSONSerialization.data(withJSONObject: ["host": host, "port": port, "token": token], options: [.sortedKeys]),
+  as: UTF8.self)
+
+if CommandLine.arguments.contains("--simulator") {
+  let copy = Process()
+  copy.executableURL = URL(filePath: "/usr/bin/xcrun")
+  copy.arguments = ["simctl", "pbcopy", "booted"]
+  let pipe = Pipe()
+  copy.standardInput = pipe
+  try copy.run()
+  pipe.fileHandleForWriting.write(Data(payload.utf8))
+  try pipe.fileHandleForWriting.close()
+  copy.waitUntilExit()
+  guard copy.terminationStatus == 0 else { fail("couldn't reach a booted simulator") }
+  print("Pairing code is on the simulator's clipboard. Tap Paste Pairing Code in the app.")
+  exit(0)
+}
+
+let filter = CIFilter(name: "CIQRCodeGenerator")!
+filter.setValue(Data(payload.utf8), forKey: "inputMessage")
+filter.setValue("M", forKey: "inputCorrectionLevel")
+let code = filter.outputImage!.transformed(by: CGAffineTransform(scaleX: 12, y: 12))
+let rep = NSCIImageRep(ciImage: code)
+let image = NSImage(size: rep.size)
+image.addRepresentation(rep)
+
+let app = NSApplication.shared
+app.setActivationPolicy(.regular)
+let window = NSWindow(
+  contentRect: NSRect(x: 0, y: 0, width: 420, height: 470), styleMask: [.titled, .closable], backing: .buffered,
+  defer: false)
+window.title = "Pair the Synara iPhone app"
+let imageView = NSImageView(frame: NSRect(x: 20, y: 70, width: 380, height: 380))
+imageView.image = image
+imageView.imageScaling = .scaleProportionallyUpOrDown
+let label = NSTextField(wrappingLabelWithString: "Scan with the Synara app. Anyone with this code can run agents on this Mac; it closes in 2 minutes.")
+label.frame = NSRect(x: 20, y: 10, width: 380, height: 50)
+window.contentView?.addSubview(imageView)
+window.contentView?.addSubview(label)
+window.center()
+window.makeKeyAndOrderFront(nil)
+app.activate()
+
+final class Closer: NSObject, NSWindowDelegate {
+  func windowWillClose(_ notification: Notification) { exit(0) }
+}
+let closer = Closer()
+window.delegate = closer
+Timer.scheduledTimer(withTimeInterval: 120, repeats: false) { _ in exit(0) }
+app.run()

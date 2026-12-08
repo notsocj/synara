@@ -1,0 +1,57 @@
+import Foundation
+
+/// The orchestration commands the phone sends through `orchestration.dispatchCommand`.
+public enum Command {
+  static func now() -> JSONValue { .string(Date.now.formatted(.iso8601)) }
+  static func newId() -> JSONValue { .string(UUID().uuidString.lowercased()) }
+
+  public static func sendMessage(threadId: String, text: String, runtimeMode: String, interactionMode: String)
+    -> JSONValue
+  {
+    [
+      "type": "thread.turn.start",
+      "commandId": newId(),
+      "threadId": .string(threadId),
+      "message": [
+        "messageId": newId(),
+        "role": "user",
+        "text": .string(text),
+        "attachments": [],
+      ],
+      "runtimeMode": .string(runtimeMode),
+      "interactionMode": .string(interactionMode),
+      "createdAt": now(),
+    ]
+  }
+
+  public enum Decision: String, Sendable {
+    case accept, acceptForSession, decline
+  }
+
+  public static func respond(to approval: Activity, threadId: String, decision: Decision) -> JSONValue {
+    var command: [String: JSONValue] = [
+      "type": "thread.approval.respond",
+      "commandId": newId(),
+      "threadId": .string(threadId),
+      "requestId": .string(approval.requestId ?? ""),
+      "decision": .string(decision.rawValue),
+      "createdAt": now(),
+    ]
+    if let generation = approval.payload["lifecycleGeneration"]?.string {
+      command["lifecycleGeneration"] = .string(generation)
+    }
+    return .object(command)
+  }
+
+  public static func interrupt(threadId: String, turnId: String?) -> JSONValue {
+    var command: [String: JSONValue] = [
+      "type": "thread.turn.interrupt",
+      "commandId": newId(),
+      "threadId": .string(threadId),
+      "requestedBy": "user",
+      "createdAt": now(),
+    ]
+    if let turnId { command["turnId"] = .string(turnId) }
+    return .object(command)
+  }
+}
