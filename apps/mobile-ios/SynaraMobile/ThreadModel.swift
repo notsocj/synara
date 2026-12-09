@@ -72,7 +72,7 @@ final class ThreadModel {
       try await connection.dispatch(
         Command.sendMessage(
           threadId: threadId, text: text, runtimeMode: sendRuntimeMode, interactionMode: state.interactionMode,
-          modelSelection: pickedModel, attachments: uploaded))
+          modelSelection: sendSelection, attachments: uploaded))
       draft = ""
       photos.removeAll { photo in sending.contains { $0.id == photo.id } }
     } catch {
@@ -195,12 +195,23 @@ final class ThreadModel {
     throw Connection.Failure.server("\(name) is still starting. Send again once it's ready.")
   }
 
-  /// "Approve for me" runs only on Codex and on Claude models that support it; elsewhere the
-  /// desktop falls back to asking for approval.
+  /// The model every message names, like the desktop's composer does. The Mac runs a Claude
+  /// model in "Approve for me" only when the selection itself says the model supports it, and
+  /// the chat's stored selection often lacks that flag, so it is filled in from the catalog.
+  private var sendSelection: ModelSelection? {
+    guard var selection = modelSelection else { return nil }
+    if selection.provider == "claudeAgent", selection.supportsAutoMode == nil {
+      selection.supportsAutoMode = option(for: selection)?.supportsAutoMode
+    }
+    return selection
+  }
+
+  /// "Approve for me" runs only on Codex and on Claude models known to support it; elsewhere
+  /// the message asks for approval instead, as the desktop falls back.
   private var sendRuntimeMode: String {
-    guard state.runtimeMode == "auto", let picked = pickedModel else { return state.runtimeMode }
-    let claudeAuto = picked.supportsAutoMode ?? option(for: picked)?.supportsAutoMode ?? false
-    let supportsAuto = picked.provider == "codex" || (picked.provider == "claudeAgent" && claudeAuto)
+    guard state.runtimeMode == "auto", let selection = sendSelection else { return state.runtimeMode }
+    let supportsAuto =
+      selection.provider == "codex" || (selection.provider == "claudeAgent" && selection.supportsAutoMode == true)
     return supportsAuto ? "auto" : "approval-required"
   }
 
