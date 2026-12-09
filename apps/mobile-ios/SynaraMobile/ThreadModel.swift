@@ -37,14 +37,36 @@ final class ThreadModel {
 
   func send() async {
     let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !text.isEmpty, !isSending else { return }
+    guard !text.isEmpty || !photos.isEmpty, !isSending else { return }
     isSending = true
     defer { isSending = false }
-    await run(
-      Command.sendMessage(
-        threadId: threadId, text: text, runtimeMode: state.runtimeMode, interactionMode: state.interactionMode,
-        modelSelection: pickedModel))
-    if error == nil { draft = "" }
+    error = nil
+
+    // Photos upload first; the message then carries the ids the Mac gave them.
+    let sending = photos
+    var uploaded: [JSONValue] = []
+    do {
+      for (index, photo) in sending.enumerated() {
+        uploaded.append(try await upload(photo, number: index + 1))
+      }
+    } catch {
+      await cancelUploads(uploaded)
+      self.error = "Couldn't upload the photo: \(error.localizedDescription)"
+      return
+    }
+
+    do {
+      try await connection.dispatch(
+        Command.sendMessage(
+          threadId: threadId, text: text, runtimeMode: state.runtimeMode, interactionMode: state.interactionMode,
+          modelSelection: pickedModel, attachments: uploaded))
+      draft = ""
+      photos.removeAll { photo in sending.contains { $0.id == photo.id } }
+    } catch {
+      self.error = error.localizedDescription
+      // A dropped connection may still have delivered the message, so only a refusal cancels.
+      if case Connection.Failure.server = error { await cancelUploads(uploaded) }
+    }
   }
 
   func respond(to approval: Activity, _ decision: Command.Decision) async {
@@ -106,6 +128,43 @@ final class ThreadModel {
     guard let effort = models.first(where: { $0.matches(selection.model) })?.effort else { return nil }
     let level = selection.options?[effort.id]?.string ?? effort.defaultChoice?.id
     return effort.options?.first { $0.id == level }?.title
+  }
+
+  // MARK: Photos
+
+  /// Photos waiting to go with the next message.
+  var photos: [PendingPhoto] = []
+  /// Synara's limit for one message.
+  static let maxPhotos = 8
+
+  func removePhoto(_ id: UUID) {
+    photos.removeAll { $0.id == id }
+  }
+
+  func reportPhotoError() {
+    error = "Couldn't open one of the photos."
+  }
+
+  private func upload(_ photo: PendingPhoto, number: Int) async throws -> JSONValue {
+    let data = try await connection.post(
+      "/api/attachments/upload",
+      query: [
+        .init(name: "threadId", value: threadId), .init(name: "type", value: "image"),
+        .init(name: "name", value: "photo-\(number).jpg"), .init(name: "mimeType", value: "image/jpeg"),
+      ],
+      body: photo.jpeg, contentType: "image/jpeg")
+    let attachment = try JSONDecoder().decode(JSONValue.self, from: data)
+    // A 2xx alone isn't a receipt; the Mac must hand back the attachment's id.
+    guard attachment["id"]?.string?.isEmpty == false else { throw URLError(.badServerResponse) }
+    return attachment
+  }
+
+  /// Best effort: the Mac also expires uploads that never get sent.
+  private func cancelUploads(_ attachments: [JSONValue]) async {
+    for id in attachments.compactMap({ $0["id"]?.string }) {
+      guard let body = try? JSONEncoder().encode(JSONValue.object(["attachmentId": .string(id)])) else { continue }
+      _ = try? await connection.post("/api/attachments/cancel", body: body, contentType: "application/json")
+    }
   }
 
   // MARK: Images and files

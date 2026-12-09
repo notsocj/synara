@@ -374,10 +374,15 @@ struct Composer: View {
   @Environment(AppModel.self) private var app
 
   private var hasText: Bool { !model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-  private var showsStop: Bool { model.state.isRunning && !hasText }
+  private var canSend: Bool { hasText || !model.photos.isEmpty }
+  private var showsStop: Bool { model.state.isRunning && !canSend }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 2) {
+      if !model.photos.isEmpty {
+        PhotoStrip(model: model)
+          .transition(.opacity)
+      }
       TextField("", text: $model.draft, prompt: Text("Ask Synara").foregroundStyle(Theme.muted), axis: .vertical)
         .lineLimit(1...6)
         .font(.system(size: 17))
@@ -388,6 +393,7 @@ struct Composer: View {
         .padding(.bottom, 6)
 
       HStack(spacing: 8) {
+        PhotoButton(model: model)
         ModelChip(model: model)
         Spacer(minLength: 0)
         ZStack {
@@ -399,21 +405,22 @@ struct Composer: View {
             .transition(.scale(scale: 0.8).combined(with: .opacity))
           } else {
             Button { Task { await model.send() } } label: {
-              ActionCircle(icon: "send", size: 20, active: hasText)
+              ActionCircle(icon: "send", size: 20, active: canSend, isBusy: model.isSending)
             }
-            .disabled(!hasText || model.isSending)
+            .disabled(!canSend || model.isSending)
             .accessibilityLabel("Send")
             .transition(.scale(scale: 0.8).combined(with: .opacity))
           }
         }
         .buttonStyle(PressableStyle(scale: 0.9))
         .animation(Theme.quick, value: showsStop)
-        .animation(Theme.quick, value: hasText)
+        .animation(Theme.quick, value: canSend)
       }
       .padding(.leading, 10)
       .padding(.trailing, 8)
       .padding(.bottom, 8)
     }
+    .animation(Theme.quick, value: model.photos.isEmpty)
     .background(Theme.card, in: .rect(cornerRadius: 30, style: .continuous))
     // Lit from above: a brighter rim on top that fades out down the sides.
     .overlay(
@@ -433,9 +440,16 @@ private struct ActionCircle: View {
   let icon: String
   let size: CGFloat
   let active: Bool
+  var isBusy = false
 
   var body: some View {
-    SolarIcon(icon, size: size)
+    ZStack {
+      if isBusy {
+        ProgressView().tint(.black)
+      } else {
+        SolarIcon(icon, size: size)
+      }
+    }
       .foregroundStyle(active ? Color.black : Theme.faint)
       .frame(width: 36, height: 36)
       .background(active ? Theme.foreground : Theme.surface, in: .circle)

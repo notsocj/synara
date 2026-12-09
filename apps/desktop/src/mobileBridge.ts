@@ -3,7 +3,7 @@
 // The bridge listens only on this Mac's Tailscale address, admits only requests that
 // carry the pairing token, and forwards just the WebSocket routes to the loopback backend
 // with the desktop's own token, so the phone gets the same access as the desktop UI.
-// It also forwards the two read-only image routes the chat timeline shows.
+// It also forwards the chat timeline's image reads and the phone's photo uploads.
 
 import * as Crypto from "node:crypto";
 import * as Fs from "node:fs";
@@ -52,12 +52,16 @@ export function bearerTokenMatches(authorization: string | undefined, expected: 
 }
 
 /**
- * The phone reaches the RPC socket and its negotiation route, plus GETs of chat images:
- * an attachment by id, and a workspace image the socket already granted a preview of.
+ * The phone reaches the RPC socket and its negotiation route, GETs of chat images (an
+ * attachment by id, and a workspace image the socket already granted a preview of), and
+ * POSTs that upload a photo for its next message or cancel one it didn't send.
  */
 export function isBridgedPath(rawUrl: string | undefined, method = "GET"): boolean {
   const pathname = new URL(rawUrl ?? "/", "http://bridge").pathname;
   if (pathname === "/ws" || pathname === "/ws/negotiate") return true;
+  if (method === "POST") {
+    return pathname === "/api/attachments/upload" || pathname === "/api/attachments/cancel";
+  }
   if (method !== "GET") return false;
   return pathname === "/api/local-image" || /^\/attachments\/[A-Za-z0-9_-]+$/.test(pathname);
 }

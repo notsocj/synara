@@ -48,7 +48,15 @@ describe("mobileBridge", () => {
     expect(isBridgedPath("/api/local-image?path=/x.png&grant=g")).toBe(true);
     expect(isBridgedPath("/attachments/att_1", "POST")).toBe(false);
     expect(isBridgedPath("/attachments/objects/a.png")).toBe(false);
-    expect(isBridgedPath("/api/attachments/upload", "POST")).toBe(false);
+    expect(isBridgedPath("/api/attachments/upload")).toBe(false);
+  });
+
+  it("accepts photo uploads and cancellations as POST only", () => {
+    expect(isBridgedPath("/api/attachments/upload?threadId=t&type=image", "POST")).toBe(true);
+    expect(isBridgedPath("/api/attachments/cancel", "POST")).toBe(true);
+    expect(isBridgedPath("/api/attachments/upload", "PUT")).toBe(false);
+    expect(isBridgedPath("/api/attachments/../auth/session", "POST")).toBe(false);
+    expect(isBridgedPath("/api/auth/pairing-token", "POST")).toBe(false);
   });
 
   it("replaces any phone-supplied token with the desktop token", () => {

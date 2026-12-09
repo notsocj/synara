@@ -186,3 +186,14 @@ private func json(_ text: String) throws -> JSONValue {
   #expect(model.matches("opus") && model.matches("claude-opus-5-5") && !model.matches("sonnet"))
   #expect(model.effort?.defaultChoice?.id == "high")
 }
+
+@Test func `uploaded photos ride on the message as the Mac returned them`() throws {
+  let photo: JSONValue = [
+    "type": "image", "id": "att_1", "name": "photo-1.jpg", "mimeType": "image/jpeg",
+  ]
+  let command = Command.sendMessage(
+    threadId: "t", text: "", runtimeMode: "full-access", interactionMode: "default", attachments: [photo])
+  #expect(command["message"]?["attachments"]?.array == [photo])
+  let plain = Command.sendMessage(threadId: "t", text: "hi", runtimeMode: "full-access", interactionMode: "default")
+  #expect(plain["message"]?["attachments"]?.array == [])
+}

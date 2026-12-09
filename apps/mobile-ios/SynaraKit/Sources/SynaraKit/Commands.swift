@@ -7,7 +7,7 @@ public enum Command {
 
   public static func sendMessage(
     threadId: String, text: String, runtimeMode: String, interactionMode: String,
-    modelSelection: ModelSelection? = nil
+    modelSelection: ModelSelection? = nil, attachments: [JSONValue] = []
   ) -> JSONValue {
     var command: JSONValue = [
       "type": "thread.turn.start",
@@ -17,7 +17,7 @@ public enum Command {
         "messageId": newId(),
         "role": "user",
         "text": .string(text),
-        "attachments": [],
+        "attachments": .array(attachments),
       ],
       "runtimeMode": .string(runtimeMode),
       "interactionMode": .string(interactionMode),

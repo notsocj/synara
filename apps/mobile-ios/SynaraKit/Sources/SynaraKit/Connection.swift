@@ -120,6 +120,29 @@ public final class Connection {
     return data
   }
 
+  /// POSTs a body to a bridged HTTP route (photo uploads) and returns the reply, which must be 2xx.
+  public func post(_ path: String, query: [URLQueryItem] = [], body: Data, contentType: String) async throws
+    -> Data
+  {
+    guard var components = URLComponents(string: pairing.httpBase + path) else { throw URLError(.badURL) }
+    if !query.isEmpty { components.queryItems = query }
+    guard let url = components.url else { throw URLError(.badURL) }
+    var request = authorized(url)
+    request.httpMethod = "POST"
+    request.setValue(contentType, forHTTPHeaderField: "Content-Type")
+    // A few megabytes over Tailscale can take a while on a weak connection.
+    request.timeoutInterval = 120
+    let (data, response) = try await URLSession.shared.upload(for: request, from: body)
+    let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+    // The bridge refuses routes it doesn't forward; an older Mac doesn't forward uploads.
+    if status == 404 { throw Failure.server("Synara on your Mac is too old for this. Update it, then try again.") }
+    guard (200..<300).contains(status) else {
+      let message = (try? JSONDecoder().decode(JSONValue.self, from: data))?["error"]?.string
+      throw Failure.server(message ?? "The Mac answered \(status).")
+    }
+    return data
+  }
+
   // MARK: - Internals
 
   private func authorized(_ url: URL) -> URLRequest {
