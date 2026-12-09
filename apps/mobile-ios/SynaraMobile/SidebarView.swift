@@ -13,6 +13,7 @@ struct SidebarView: View {
   @State private var expanded: Set<String> = []
   @State private var isShowingUsage = false
   /// Folded section titles, remembered across launches.
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @AppStorage("collapsedSidebarSections") private var collapsedRaw = ""
 
   private var collapsed: Set<String> { Set(collapsedRaw.split(separator: ",").map(String.init)) }
@@ -81,7 +82,9 @@ struct SidebarView: View {
     if !active.isEmpty {
       sectionHeader("Active", count: active.count)
       if !collapsed.contains("Active") {
-        ForEach(active, id: \.id) { chatRow($0).transition(.opacity) }
+        ForEach(Array(active.enumerated()), id: \.element.id) { index, thread in
+          chatRow(thread).transition(rowTransition(index))
+        }
       }
     }
 
@@ -89,8 +92,9 @@ struct SidebarView: View {
     let activeIds = Set(active.map(\.id))
     sectionHeader("Chats")
     if !collapsed.contains("Chats") {
-      ForEach(shell.recentThreads.filter { !activeIds.contains($0.id) }.prefix(8), id: \.id) {
-        chatRow($0).transition(.opacity)
+      let chats = Array(shell.recentThreads.filter { !activeIds.contains($0.id) }.prefix(8))
+      ForEach(Array(chats.enumerated()), id: \.element.id) { index, thread in
+        chatRow(thread).transition(rowTransition(index))
       }
     }
 
@@ -114,13 +118,22 @@ struct SidebarView: View {
 
       if isOpen {
         // Prefixed ids: these chats can also be listed above.
-        ForEach(threads, id: \.projectRowId) { thread in
+        ForEach(Array(threads.enumerated()), id: \.element.projectRowId) { index, thread in
           chatRow(thread)
             .padding(.leading, 34)
-            .transition(.opacity)
+            .transition(rowTransition(index))
         }
       }
     }
+  }
+
+  /// Rows drop in from just above the header, one after another, as a section opens; they
+  /// leave together and faster, since closing is the system answering, not something to watch.
+  private func rowTransition(_ index: Int) -> AnyTransition {
+    let enter = reduceMotion ? AnyTransition.opacity : .opacity.combined(with: .offset(y: -10))
+    return .asymmetric(
+      insertion: enter.animation(Theme.enter.delay(min(Double(index), 8) * 0.03)),
+      removal: .opacity.animation(.easeOut(duration: 0.14)))
   }
 
   private func sectionHeader(_ title: String, count: Int? = nil) -> some View {
