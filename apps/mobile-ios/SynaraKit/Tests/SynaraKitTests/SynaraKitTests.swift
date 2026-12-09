@@ -9,8 +9,8 @@ private func json(_ text: String) throws -> JSONValue {
 
 @Test func `pairing accepts only Tailscale hosts and real tokens`() throws {
   let token = String(repeating: "a", count: 43)
-  let pairing = try Pairing(code: #"{"host":"100.76.142.38","port":3774,"token":"\#(token)"}"#)
-  #expect(pairing.host == "100.76.142.38")
+  let pairing = try Pairing(code: #"{"host":"100.101.102.103","port":3774,"token":"\#(token)"}"#)
+  #expect(pairing.host == "100.101.102.103")
   #expect(throws: Pairing.ParseError.notTailscaleAddress) {
     try Pairing(code: #"{"host":"192.168.1.5","port":3774,"token":"\#(token)"}"#)
   }
@@ -18,7 +18,7 @@ private func json(_ text: String) throws -> JSONValue {
     try Pairing(code: #"{"host":"100.128.0.1","port":3774,"token":"\#(token)"}"#)
   }
   #expect(throws: Pairing.ParseError.notPairingCode) {
-    try Pairing(code: #"{"host":"100.76.142.38","port":3774,"token":"short"}"#)
+    try Pairing(code: #"{"host":"100.101.102.103","port":3774,"token":"short"}"#)
   }
   #expect(throws: Pairing.ParseError.notPairingCode) { try Pairing(code: "https://example.com") }
 }

@@ -19,10 +19,10 @@ const iface = (address: string, internal = false) => ({
 
 describe("mobileBridge", () => {
   it("binds only to a Tailscale CGNAT address", () => {
-    expect(tailscaleIPv4({ en0: [iface("192.168.68.59")], utun4: [iface("100.76.142.38")] })).toBe(
-      "100.76.142.38",
+    expect(tailscaleIPv4({ en0: [iface("192.168.1.20")], utun4: [iface("100.101.102.103")] })).toBe(
+      "100.101.102.103",
     );
-    expect(tailscaleIPv4({ en0: [iface("192.168.68.59")], x: [iface("100.128.0.1")] })).toBeNull();
+    expect(tailscaleIPv4({ en0: [iface("192.168.1.20")], x: [iface("100.128.0.1")] })).toBeNull();
     expect(tailscaleIPv4({ lo0: [iface("100.64.0.1", true)] })).toBeNull();
   });
 
@@ -69,7 +69,7 @@ describe("mobileBridge", () => {
     const lines = backendHeaderLines(
       [
         "Host",
-        "100.76.142.38:3774",
+        "100.101.102.103:3774",
         "Authorization",
         "Bearer secret",
         "Origin",
