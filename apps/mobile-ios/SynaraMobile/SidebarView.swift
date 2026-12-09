@@ -8,8 +8,20 @@ struct SidebarView: View {
   let selectedThreadId: String
   let select: (ThreadSummary) -> Void
   let goHome: () -> Void
+  let openSettings: () -> Void
   @State private var query = ""
   @State private var expanded: Set<String> = []
+  @State private var isShowingUsage = false
+  /// Folded section titles, remembered across launches.
+  @AppStorage("collapsedSidebarSections") private var collapsedRaw = ""
+
+  private var collapsed: Set<String> { Set(collapsedRaw.split(separator: ",").map(String.init)) }
+
+  private func toggle(_ section: String) {
+    var sections = collapsed
+    if !sections.insert(section).inserted { sections.remove(section) }
+    withAnimation(Theme.enter) { collapsedRaw = sections.sorted().joined(separator: ",") }
+  }
 
   private var shell: ShellState { model.shell }
   private var isHome: Bool { shell.threads[selectedThreadId] == nil }
@@ -32,16 +44,26 @@ struct SidebarView: View {
     .scrollDismissesKeyboard(.immediately)
     // The list scrolls under the floating bar and blurs out behind it.
     .safeAreaInset(edge: .bottom, spacing: 0) {
-      HStack(spacing: 10) {
-        SearchField(text: $query)
-        ConnectionButton()
+      VStack(spacing: 6) {
+        UsageRings { isShowingUsage = true }
+        HStack(spacing: 10) {
+          SearchField(text: $query)
+          SettingsButton(action: openSettings)
+        }
+        .padding(.horizontal, 14)
       }
-      .padding(.horizontal, 14)
       .padding(.top, 10)
       .padding(.bottom, 6)
       .background { EdgeBlur(edge: .bottom).padding(.top, -28) }
     }
     .background { SidebarBackground() }
+    .sheet(isPresented: $isShowingUsage) {
+      UsageSheet()
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        .presentationBackground(Theme.background)
+        .presentationCornerRadius(28)
+    }
     .onAppear {
       if let thread = shell.threads[selectedThreadId] { expanded.insert(thread.projectId) }
     }
@@ -53,18 +75,29 @@ struct SidebarView: View {
     }
     .buttonStyle(PressableStyle(scale: 0.98))
 
+
     let active = shell.recentThreads.filter { $0.isRunning || $0.hasPendingApprovals == true }
     if !active.isEmpty {
-      SectionHeader("Active")
-      ForEach(active, id: \.id) { chatRow($0) }
+      sectionHeader("Active", count: active.count)
+      if !collapsed.contains("Active") {
+        ForEach(active, id: \.id) { chatRow($0).transition(.opacity) }
+      }
     }
 
     // A chat shows once in the top sections; a lazy list renders a repeated id blank.
     let activeIds = Set(active.map(\.id))
-    SectionHeader("Chats")
-    ForEach(shell.recentThreads.filter { !activeIds.contains($0.id) }.prefix(8), id: \.id) { chatRow($0) }
+    sectionHeader("Chats")
+    if !collapsed.contains("Chats") {
+      ForEach(shell.recentThreads.filter { !activeIds.contains($0.id) }.prefix(8), id: \.id) {
+        chatRow($0).transition(.opacity)
+      }
+    }
 
-    SectionHeader("Projects")
+    sectionHeader("Projects", count: shell.sortedProjects.count)
+    if !collapsed.contains("Projects") { projects }
+  }
+
+  @ViewBuilder private var projects: some View {
     ForEach(shell.sortedProjects) { project in
       let threads = shell.threads(in: project.id)
       let isOpen = expanded.contains(project.id)
@@ -87,6 +120,15 @@ struct SidebarView: View {
         }
       }
     }
+  }
+
+  private func sectionHeader(_ title: String, count: Int? = nil) -> some View {
+    let isFolded = collapsed.contains(title)
+    return Button { toggle(title) } label: {
+      SectionHeader(title: title, count: isFolded ? count : nil, isFolded: isFolded)
+    }
+    .buttonStyle(PressableStyle(scale: 0.98))
+    .accessibilityHint(isFolded ? "Shows this section" : "Hides this section")
   }
 
   @ViewBuilder private var results: some View {
@@ -115,19 +157,25 @@ private extension ThreadSummary {
   var projectRowId: String { "project-\(id)" }
 }
 
-/// Near-black with two faint glows, so the drawer has depth without any edges.
+/// The drawer's near-black. Its glow is drawn by the shell across the whole screen, so it
+/// fades over the chat too and the two meet without an edge.
 private struct SidebarBackground: View {
+  var body: some View { Theme.sidebar.ignoresSafeArea() }
+}
+
+/// Two faint glows that give the open drawer depth.
+struct DrawerGlow: View {
   var body: some View {
     ZStack {
-      Theme.sidebar
       RadialGradient(
         colors: [Color(red: 0.4, green: 0.5, blue: 1).opacity(0.13), .clear],
-        center: UnitPoint(x: 0.1, y: 0.05), startRadius: 0, endRadius: 360)
+        center: UnitPoint(x: 0.05, y: 0.05), startRadius: 0, endRadius: 420)
       RadialGradient(
         colors: [Color(red: 1, green: 0.6, blue: 0.35).opacity(0.07), .clear],
-        center: UnitPoint(x: 0.95, y: 0.85), startRadius: 0, endRadius: 420)
+        center: UnitPoint(x: 0.8, y: 0.85), startRadius: 0, endRadius: 480)
     }
     .ignoresSafeArea()
+    .allowsHitTesting(false)
   }
 }
 
@@ -150,18 +198,34 @@ private struct NavRow: View {
   }
 }
 
+/// A section title with a chevron that folds the section. Folded, it shows how many it hides.
 private struct SectionHeader: View {
   let title: String
-  init(_ title: String) { self.title = title }
+  let count: Int?
+  let isFolded: Bool
 
   var body: some View {
-    Text(title)
-      .font(.system(size: 17, weight: .semibold))
-      .foregroundStyle(Theme.foreground)
-      .padding(.horizontal, 14)
-      .padding(.top, 26)
-      .padding(.bottom, 6)
-      .accessibilityAddTraits(.isHeader)
+    HStack(spacing: 6) {
+      Text(title)
+        .font(.system(size: 17, weight: .semibold))
+        .foregroundStyle(Theme.foreground)
+      SolarIcon("chevron-right", size: 14)
+        .foregroundStyle(Theme.faint)
+        .rotationEffect(.degrees(isFolded ? 0 : 90))
+      if let count {
+        Text("\(count)")
+          .font(.system(size: 14).monospacedDigit())
+          .foregroundStyle(Theme.faint)
+          .transition(.opacity)
+      }
+      Spacer(minLength: 0)
+    }
+    .padding(.horizontal, 14)
+    .padding(.top, 26)
+    .padding(.bottom, 6)
+    .contentShape(.rect)
+    .accessibilityElement(children: .combine)
+    .accessibilityAddTraits(.isHeader)
   }
 }
 
@@ -244,36 +308,39 @@ private struct SearchField: View {
   }
 }
 
-/// A glass circle whose dot shows the link to the Mac; tap it to reconnect when it's down.
-private struct ConnectionButton: View {
+/// A glass circle that opens Settings. A dot on it shows when the link to the Mac is down.
+private struct SettingsButton: View {
   @Environment(AppModel.self) private var model
+  let action: () -> Void
 
-  private var state: (label: String, color: Color) {
+  private var issue: Color? {
     switch model.status {
-    case .connected: ("Connected to your Mac", Theme.success)
-    case .connecting, .unpaired: ("Connecting", Theme.warning)
-    case .failed: ("Not connected. Tap to retry.", Theme.danger)
+    case .connected: nil
+    case .connecting, .unpaired: Theme.warning
+    case .failed: Theme.danger
     }
   }
 
   var body: some View {
-    Button { Task { await model.connect() } } label: {
-      ZStack {
-        if model.status == .connected {
-          Circle().fill(state.color).frame(width: 10, height: 10)
-        } else if case .failed = model.status {
-          SolarIcon("refresh", size: 20).foregroundStyle(state.color)
-        } else {
-          PulseDot(color: state.color, size: 10)
+    Button(action: action) {
+      SolarIcon("settings", size: 22)
+        .foregroundStyle(Theme.foreground)
+        .frame(width: 50, height: 50)
+        .background(Theme.surfaceRaised, in: .circle)
+        .background(.ultraThinMaterial, in: .circle)
+        .overlay(alignment: .topTrailing) {
+          if let issue {
+            Circle()
+              .fill(issue)
+              .frame(width: 11, height: 11)
+              .overlay(Circle().strokeBorder(Theme.sidebar, lineWidth: 2))
+              .offset(x: -3, y: 3)
+              .transition(.scale(scale: 0.6).combined(with: .opacity))
+          }
         }
-      }
-      .frame(width: 50, height: 50)
-      .background(Theme.surfaceRaised, in: .circle)
-      .background(.ultraThinMaterial, in: .circle)
-      .animation(Theme.quick, value: model.status)
+        .animation(Theme.quick, value: model.status)
     }
     .buttonStyle(PressableStyle(scale: 0.92))
-    .disabled(model.status == .connected)
-    .accessibilityLabel(state.label)
+    .accessibilityLabel(issue == nil ? "Settings" : "Settings, not connected")
   }
 }

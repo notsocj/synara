@@ -114,6 +114,7 @@ public struct ThreadDetail: Decodable, Sendable {
   public let session: Session?
   public let latestTurn: LatestTurn?
   public let claudeCacheReview: CacheReview?
+  public let modelSelection: ModelSelection?
 }
 
 /// Synara holds a message when resending a long Claude chat would re-read its whole context

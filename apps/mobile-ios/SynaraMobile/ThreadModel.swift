@@ -11,6 +11,10 @@ final class ThreadModel {
   private(set) var state = ThreadState()
   private(set) var error: String?
   var draft = ""
+  /// A model picked on the phone; nil keeps the one the chat last ran on.
+  var pickedModel: ModelSelection?
+  /// What the next message runs on.
+  var modelSelection: ModelSelection? { pickedModel ?? state.modelSelection }
   private(set) var isSending = false
   private let connection: Connection
 
@@ -38,7 +42,8 @@ final class ThreadModel {
     defer { isSending = false }
     await run(
       Command.sendMessage(
-        threadId: threadId, text: text, runtimeMode: state.runtimeMode, interactionMode: state.interactionMode))
+        threadId: threadId, text: text, runtimeMode: state.runtimeMode, interactionMode: state.interactionMode,
+        modelSelection: pickedModel))
     if error == nil { draft = "" }
   }
 
@@ -52,6 +57,55 @@ final class ThreadModel {
 
   func stop() async {
     await run(Command.interrupt(threadId: threadId, turnId: state.session?.activeTurnId))
+  }
+
+  // MARK: Model
+
+  /// The models the chat's account offers, once loaded.
+  private(set) var models: [ModelOption] = []
+  private(set) var modelsError: String?
+
+  func loadModels(using app: AppModel) async {
+    guard let selection = modelSelection, models.isEmpty else { return }
+    do {
+      models = try await app.models(for: selection)
+      modelsError = nil
+    } catch {
+      modelsError = "Couldn't load models: \(error.localizedDescription)"
+    }
+  }
+
+  func pick(_ option: ModelOption) {
+    guard var selection = modelSelection else { return }
+    selection.model = option.slug
+    // Keep only options the new model understands, so a level it lacks falls back to its default.
+    let known = Set((option.optionDescriptors ?? []).map(\.id))
+    selection.options = selection.options?.filter { known.contains($0.key) }
+    if selection.options?.isEmpty == true { selection.options = nil }
+    if let effort = option.effort, let level = selection.options?[effort.id]?.string,
+      !(effort.options ?? []).contains(where: { $0.id == level })
+    {
+      selection.options?[effort.id] = nil
+    }
+    pickedModel = selection
+  }
+
+  func pickEffort(_ level: String, descriptor: OptionDescriptor) {
+    guard var selection = modelSelection else { return }
+    var options = selection.options ?? [:]
+    options[descriptor.id] = .string(level)
+    selection.options = options
+    pickedModel = selection
+  }
+
+  func modelTitle(_ selection: ModelSelection) -> String {
+    models.first { $0.matches(selection.model) }?.title ?? selection.model
+  }
+
+  func effortTitle(_ selection: ModelSelection) -> String? {
+    guard let effort = models.first(where: { $0.matches(selection.model) })?.effort else { return nil }
+    let level = selection.options?[effort.id]?.string ?? effort.defaultChoice?.id
+    return effort.options?.first { $0.id == level }?.title
   }
 
   // MARK: Images and files

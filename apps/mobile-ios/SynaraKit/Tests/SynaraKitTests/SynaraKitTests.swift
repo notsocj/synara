@@ -155,3 +155,34 @@ private func json(_ text: String) throws -> JSONValue {
   #expect(FileLinks.path("/Users/me/Work%20-%20Code/plan.md:12") == "/Users/me/Work - Code/plan.md")
   #expect(FileLinks.path("src/a.ts#L4") == "src/a.ts")
 }
+
+@Test func `a picked model rides on the message, and none is sent otherwise`() throws {
+  let picked = ModelSelection(
+    provider: "claudeAgent", instanceId: "claude_team", model: "opus", options: ["effort": "max"])
+  let command = Command.sendMessage(
+    threadId: "t", text: "hi", runtimeMode: "full-access", interactionMode: "default", modelSelection: picked)
+  #expect(command["modelSelection"]?["instanceId"]?.string == "claude_team")
+  #expect(command["modelSelection"]?["options"]?["effort"]?.string == "max")
+  let plain = Command.sendMessage(threadId: "t", text: "hi", runtimeMode: "full-access", interactionMode: "default")
+  #expect(plain["modelSelection"] == nil)
+}
+
+@Test func `usage reads the main windows and says when they reset`() throws {
+  let snapshot = try json(
+    #"{"provider":"claudeAgent","instanceId":"claude_team","status":"ok","planName":"Team","limits":[{"window":"Fable","usedPercent":0},{"window":"Weekly","usedPercent":7.6,"resetsAt":"2026-12-14T21:59:59.568Z"},{"window":"5h","usedPercent":14,"resetsAt":"2026-12-09T03:39:59Z"}]}"#
+  ).decode(UsageSnapshot.self)
+  #expect(snapshot.isReady)
+  #expect(snapshot.primaryLimits.map(\.window) == ["5h", "Weekly"])
+  #expect(snapshot.primaryLimits[1].percentText == "8%")
+  let now = try Date.ISO8601FormatStyle().parse("2026-12-09T01:34:59Z")
+  #expect(snapshot.primaryLimits[0].resetText(now: now) == "Resets in 2h 5m")
+  #expect(snapshot.primaryLimits[1].resetText(now: now) == "Resets in 5d 20h")
+}
+
+@Test func `a stored model matches its slug or resolved id`() throws {
+  let model = try json(
+    #"{"slug":"opus","resolvedModel":"claude-opus-5-5","name":"Opus","optionDescriptors":[{"id":"autoCompactWindow","type":"select"},{"id":"effort","type":"select","options":[{"id":"low"},{"id":"high","isDefault":true}]}]}"#
+  ).decode(ModelOption.self)
+  #expect(model.matches("opus") && model.matches("claude-opus-5-5") && !model.matches("sonnet"))
+  #expect(model.effort?.defaultChoice?.id == "high")
+}

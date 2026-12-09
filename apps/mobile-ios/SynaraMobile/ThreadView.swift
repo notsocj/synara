@@ -371,45 +371,53 @@ struct ApprovalCard: View {
 
 struct Composer: View {
   @Bindable var model: ThreadModel
+  @Environment(AppModel.self) private var app
 
   private var hasText: Bool { !model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
   private var showsStop: Bool { model.state.isRunning && !hasText }
 
   var body: some View {
-    HStack(alignment: .bottom, spacing: 6) {
+    VStack(alignment: .leading, spacing: 2) {
       TextField("", text: $model.draft, prompt: Text("Message Synara").foregroundStyle(Theme.faint), axis: .vertical)
         .lineLimit(1...6)
         .font(.system(size: 17))
         .foregroundStyle(Theme.foreground)
         .tint(Theme.foreground)
-        .padding(.leading, 18)
-        .padding(.vertical, 14)
+        .padding(.horizontal, 18)
+        .padding(.top, 14)
 
-      ZStack {
-        if showsStop {
-          Button { Task { await model.stop() } } label: {
-            ActionCircle(icon: "stop", size: 16, active: true)
+      HStack(spacing: 8) {
+        ModelChip(model: model)
+        Spacer(minLength: 0)
+        ZStack {
+          if showsStop {
+            Button { Task { await model.stop() } } label: {
+              ActionCircle(icon: "stop", size: 16, active: true)
+            }
+            .accessibilityLabel("Stop")
+            .transition(.scale(scale: 0.8).combined(with: .opacity))
+          } else {
+            Button { Task { await model.send() } } label: {
+              ActionCircle(icon: "send", size: 20, active: hasText)
+            }
+            .disabled(!hasText || model.isSending)
+            .accessibilityLabel("Send")
+            .transition(.scale(scale: 0.8).combined(with: .opacity))
           }
-          .accessibilityLabel("Stop")
-          .transition(.scale(scale: 0.8).combined(with: .opacity))
-        } else {
-          Button { Task { await model.send() } } label: {
-            ActionCircle(icon: "send", size: 20, active: hasText)
-          }
-          .disabled(!hasText || model.isSending)
-          .accessibilityLabel("Send")
-          .transition(.scale(scale: 0.8).combined(with: .opacity))
         }
+        .buttonStyle(PressableStyle(scale: 0.9))
+        .animation(Theme.quick, value: showsStop)
+        .animation(Theme.quick, value: hasText)
       }
-      .buttonStyle(PressableStyle(scale: 0.9))
+      .padding(.leading, 10)
       .padding(.trailing, 8)
       .padding(.bottom, 8)
-      .animation(Theme.quick, value: showsStop)
-      .animation(Theme.quick, value: hasText)
     }
     .background(Theme.card, in: .rect(cornerRadius: 26, style: .continuous))
     .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(Theme.border))
     .sensoryFeedback(trigger: model.isSending) { _, sending in sending ? .impact(weight: .light) : nil }
+    // Names for the chip; the account is fixed per chat, so this loads once.
+    .task(id: model.modelSelection?.accountId) { await model.loadModels(using: app) }
   }
 }
 

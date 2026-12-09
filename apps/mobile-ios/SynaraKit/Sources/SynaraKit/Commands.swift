@@ -5,10 +5,11 @@ public enum Command {
   static func now() -> JSONValue { .string(Date.now.formatted(.iso8601)) }
   static func newId() -> JSONValue { .string(UUID().uuidString.lowercased()) }
 
-  public static func sendMessage(threadId: String, text: String, runtimeMode: String, interactionMode: String)
-    -> JSONValue
-  {
-    [
+  public static func sendMessage(
+    threadId: String, text: String, runtimeMode: String, interactionMode: String,
+    modelSelection: ModelSelection? = nil
+  ) -> JSONValue {
+    var command: JSONValue = [
       "type": "thread.turn.start",
       "commandId": newId(),
       "threadId": .string(threadId),
@@ -22,6 +23,11 @@ public enum Command {
       "interactionMode": .string(interactionMode),
       "createdAt": now(),
     ]
+    if let modelSelection, case .object(var fields) = command {
+      fields["modelSelection"] = try? JSONValue(encoding: modelSelection)
+      command = .object(fields)
+    }
+    return command
   }
 
   public enum Decision: String, Sendable {

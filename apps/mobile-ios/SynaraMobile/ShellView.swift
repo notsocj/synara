@@ -8,6 +8,7 @@ struct ShellView: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @AppStorage("selectedThreadId") private var selectedThreadId = ""
   @State private var isDrawerOpen = false
+  @State private var isShowingSettings = false
   @State private var drag: CGFloat = 0
   @State private var dragState = DragState.idle
 
@@ -22,30 +23,33 @@ struct ShellView: View {
         SidebarView(
           selectedThreadId: selectedThreadId,
           select: { open($0.id) },
-          goHome: { open("") }
+          goHome: { open("") },
+          openSettings: { isShowingSettings = true }
         )
         .frame(width: width)
         // The drawer travels a third as far as the chat, so the two read as layers.
         .offset(x: reduceMotion ? 0 : (progress - 1) * width * 0.3)
         .opacity(reduceMotion ? progress : 1)
 
-        let corner = RoundedRectangle(cornerRadius: 28 * min(progress, 1), style: .continuous)
+        // No corner or shadow: dimmed, the chat meets the drawer's near-black without an edge.
         main
-          .background {
-            corner.fill(Theme.background)
-              .shadow(color: .black.opacity(0.5 * progress), radius: 24)
-              .ignoresSafeArea()
-          }
+          .background { Theme.background.ignoresSafeArea() }
           .overlay {
-            corner.fill(.black.opacity(0.4 * progress))
+            Rectangle().fill(.black.opacity(0.43 * progress))
               .ignoresSafeArea()
               .allowsHitTesting(isDrawerOpen)
               .onTapGesture { setDrawer(false) }
           }
           .offset(x: progress * width)
       }
+      .overlay { DrawerGlow().opacity(progress) }
       .background(Theme.sidebar)
       .gesture(drawerDrag(width: width))
+      .sheet(isPresented: $isShowingSettings) {
+        SettingsView()
+          .presentationBackground(Theme.background)
+          .presentationCornerRadius(28)
+      }
       .sensoryFeedback(.impact(weight: .light, intensity: 0.7), trigger: isDrawerOpen)
     }
   }
@@ -76,7 +80,8 @@ struct ShellView: View {
         title: selectedThread?.title,
         subtitle: selectedThread.flatMap { model.shell.projects[$0.projectId]?.title },
         status: model.status,
-        openDrawer: { setDrawer(true) }
+        openDrawer: { setDrawer(true) },
+        openSettings: { isShowingSettings = true }
       )
       .background { EdgeBlur().padding(.bottom, -36) }
     }
@@ -195,6 +200,7 @@ private struct TopBar: View {
   let subtitle: String?
   let status: AppModel.Status
   let openDrawer: () -> Void
+  let openSettings: () -> Void
 
   var body: some View {
     HStack(spacing: 12) {
@@ -220,6 +226,7 @@ private struct TopBar: View {
       .animation(Theme.quick, value: title)
 
       Menu {
+        Button(action: openSettings) { Label("Settings", image: "solar-settings") }
         Button { Task { await model.connect() } } label: { Label("Reconnect", image: "solar-refresh") }
         Button(role: .destructive) { model.unpair() } label: { Label("Unpair This iPhone", image: "solar-unpair") }
       } label: {

@@ -58,6 +58,8 @@ public struct ThreadState: Sendable {
   public private(set) var session: Session?
   /// Set while Synara holds a message because Claude's prompt cache likely expired.
   public private(set) var cacheReview: CacheReview?
+  /// The model the chat last ran on; the composer starts from it.
+  public private(set) var modelSelection: ModelSelection?
   public private(set) var isLoaded = false
 
   public init() {}
@@ -87,6 +89,7 @@ public struct ThreadState: Sendable {
       activities = thread.activities
       session = thread.session
       cacheReview = thread.claudeCacheReview
+      modelSelection = thread.modelSelection
       isLoaded = true
     case "event":
       try applyEvent(item["event"] ?? .null)
@@ -217,6 +220,13 @@ public struct ThreadState: Sendable {
       cacheReview = review == .null ? nil : try review.decode(CacheReview.self)
     case "thread.meta-updated":
       if let newTitle = payload["title"]?.string { title = newTitle }
+      if let selection = payload["modelSelection"], selection != .null {
+        modelSelection = try selection.decode(ModelSelection.self)
+      }
+    case "thread.turn-start-requested":
+      if let selection = payload["modelSelection"], selection != .null {
+        modelSelection = try selection.decode(ModelSelection.self)
+      }
     default:
       // shortcut: reverts, rollbacks and edits aren't replayed here; reopening the thread reloads its snapshot.
       break
