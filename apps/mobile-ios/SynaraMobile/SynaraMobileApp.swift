@@ -12,6 +12,7 @@ struct SynaraMobileApp: App {
         .environment(model)
         // Set on the window, so sheets follow and "System" truly hands back to iOS.
         .onChange(of: appearance, initial: true) { old, new in Appearance.apply(new, animated: old != new) }
+        .onAppear { KeyboardDismissal.install() }
         .tint(Theme.foreground)
         .task { await model.connect() }
         .onChange(of: scenePhase) { _, phase in
