@@ -133,9 +133,11 @@ struct PulseDot: View {
 }
 
 extension Color {
-  /// A color that follows the light or dark appearance.
-  static func adaptive(light: Color, dark: Color) -> Color {
-    Color(UIColor { $0.userInterfaceStyle == .light ? UIColor(light) : UIColor(dark) })
+  /// A color that follows the light or dark appearance. SwiftUI resolves it on its render
+  /// thread too, so the provider must not be tied to the main actor.
+  nonisolated static func adaptive(light: Color, dark: Color) -> Color {
+    let light = UIColor(light), dark = UIColor(dark)
+    return Color(UIColor { @Sendable traits in traits.userInterfaceStyle == .light ? light : dark })
   }
 
   static func adaptive(light: UInt32, dark: UInt32) -> Color {
