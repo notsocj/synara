@@ -18,7 +18,8 @@ struct ShellView: View {
   var body: some View {
     GeometryReader { proxy in
       // Like ChatGPT: the sidebar fills the screen and the two cross-fade through a blur, so
-      // there is no panel edge. The button opens it; a swipe or the button closes it.
+      // there is no panel edge. A swipe across most of the screen opens or closes it, except one
+      // that starts on something that scrolls sideways.
       let travel = proxy.size.width * 0.6
       let progress = min(drawerProgress(width: travel), 1)
 
@@ -110,10 +111,17 @@ struct ShellView: View {
 
   private func drawerDrag(width: CGFloat) -> DrawerPan {
     DrawerPan(
-      // The sidebar opens only from its button. Once open, a mostly leftward swipe closes it;
-      // anything else scrolls.
-      shouldBegin: { velocity in
-        isDrawerOpen && abs(velocity.x) > abs(velocity.y) * 1.3 && velocity.x < 0
+      // Only a mostly horizontal pan toward the closed side claims the touch; anything else scrolls.
+      shouldBegin: { velocity, translation, onSidewaysScroller in
+        if isDrawerOpen {
+          return abs(velocity.x) > abs(velocity.y) * 1.3 && velocity.x < 0
+        }
+        // A swipe that starts on a code block, wide table or other sideways scroller scrolls it.
+        if onSidewaysScroller { return false }
+        // Opening forgives a thumb's diagonal start: rightward and no steeper than about 50°,
+        // judged by where the finger went as well as how it was moving at that instant.
+        let rightward = { (p: CGPoint) in p.x > 0 && p.x >= abs(p.y) * 0.8 }
+        return rightward(velocity) || rightward(translation)
       },
       onChanged: { translation in
         if dragState != .tracking {
@@ -150,7 +158,7 @@ struct ShellView: View {
 /// A UIKit pan for the drawer. Unlike a SwiftUI drag, once it begins it cancels the touch for
 /// whatever is under the finger, so swiping across a chat row doesn't also open that chat.
 struct DrawerPan: UIGestureRecognizerRepresentable {
-  let shouldBegin: (CGPoint) -> Bool
+  let shouldBegin: (_ velocity: CGPoint, _ translation: CGPoint, _ onSidewaysScroller: Bool) -> Bool
   let onChanged: (CGFloat) -> Void
   let onEnded: (_ translation: CGFloat, _ velocity: CGFloat) -> Void
 
@@ -179,11 +187,25 @@ struct DrawerPan: UIGestureRecognizerRepresentable {
   }
 
   final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-    var shouldBegin: (CGPoint) -> Bool = { _ in false }
+    var shouldBegin: (CGPoint, CGPoint, Bool) -> Bool = { _, _, _ in false }
 
     func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
-      guard let pan = recognizer as? UIPanGestureRecognizer else { return false }
-      return shouldBegin(pan.velocity(in: pan.view))
+      guard let pan = recognizer as? UIPanGestureRecognizer, let view = pan.view else { return false }
+      let translation = pan.translation(in: view)
+      let start = pan.location(in: view) - translation
+      return shouldBegin(pan.velocity(in: view), translation, Self.sidewaysScroller(at: start, in: view))
+    }
+
+    /// Whether the touch landed inside a scroll view that has more content to its sides.
+    private static func sidewaysScroller(at point: CGPoint, in root: UIView) -> Bool {
+      var view = root.hitTest(point, with: nil)
+      while let current = view, current !== root {
+        if let scroll = current as? UIScrollView, scroll.contentSize.width > scroll.bounds.width + 1 {
+          return true
+        }
+        view = current.superview
+      }
+      return false
     }
 
     /// Vertical scrolling must wait for the drawer pan to decline a mostly horizontal swipe.
@@ -432,4 +454,8 @@ struct ThreadStatusMark: View {
       PulseDot(size: 7).accessibilityLabel("Working")
     }
   }
+}
+
+private extension CGPoint {
+  static func - (lhs: CGPoint, rhs: CGPoint) -> CGPoint { CGPoint(x: lhs.x - rhs.x, y: lhs.y - rhs.y) }
 }
