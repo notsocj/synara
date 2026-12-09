@@ -28,7 +28,8 @@ struct SidebarView: View {
 
   var body: some View {
     ScrollView {
-      LazyVStack(alignment: .leading, spacing: 2) {
+      // Not lazy: a lazy stack keeps a stale offset when a section folds, leaving a gap on top.
+      VStack(alignment: .leading, spacing: 2) {
         if query.isEmpty {
           browse
         } else {
@@ -84,7 +85,7 @@ struct SidebarView: View {
       }
     }
 
-    // A chat shows once in the top sections; a lazy list renders a repeated id blank.
+    // A chat shows once in the top sections; a repeated id would confuse the row transitions.
     let activeIds = Set(active.map(\.id))
     sectionHeader("Chats")
     if !collapsed.contains("Chats") {
