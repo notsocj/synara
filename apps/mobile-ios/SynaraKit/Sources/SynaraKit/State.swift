@@ -33,6 +33,13 @@ public struct ShellState: Sendable {
     }
   }
 
+  /// Threads a chat created through Synara that are still at work, oldest first.
+  public func activeThreads(createdBy threadId: String) -> [ThreadSummary] {
+    threads.values
+      .filter { $0.creationSource == "synara_mcp" && $0.sourceThreadId == threadId && $0.isVisible && $0.workStatus != nil }
+      .sorted { ($0.updatedAt, $0.id) < ($1.updatedAt, $1.id) }
+  }
+
   public var sortedProjects: [Project] {
     projects.values.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
   }

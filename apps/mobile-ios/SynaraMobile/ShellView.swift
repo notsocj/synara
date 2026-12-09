@@ -65,7 +65,7 @@ struct ShellView: View {
         if let thread = selectedThread, let connection = model.connection {
           ThreadView(model: ThreadModel(
             threadId: thread.id, workspaceRoot: model.shell.projects[thread.projectId]?.workspaceRoot,
-            connection: connection))
+            connection: connection), openThread: { open($0) })
             // A new connection or a new chat gets a fresh subscription.
             .id("\(thread.id)-\(ObjectIdentifier(connection).hashValue)")
             .transition(.opacity)

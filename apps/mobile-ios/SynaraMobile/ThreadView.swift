@@ -3,6 +3,8 @@ import SynaraKit
 
 struct ThreadView: View {
   @State var model: ThreadModel
+  /// Opens another chat, for capsules that point at one.
+  var openThread: (String) -> Void = { _ in }
   @State private var openedFile: FileReference?
   /// Pinned to the newest message; scrolling up by hand lets go, reaching the bottom takes hold.
   @State private var isFollowing = true
@@ -160,6 +162,7 @@ struct ThreadView: View {
     }
     .safeAreaInset(edge: .bottom, spacing: 0) {
       VStack(spacing: 10) {
+        ComposerCapsules(model: model, openThread: openThread)
         if let review = model.state.cacheReview {
           CacheReviewCard(review: review) { decision in
             Task { await model.respond(to: review, decision) }

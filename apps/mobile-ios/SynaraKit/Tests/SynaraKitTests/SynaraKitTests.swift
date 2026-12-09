@@ -217,3 +217,17 @@ private func json(_ text: String) throws -> JSONValue {
   #expect(command["modelSelection"]?["instanceId"]?.string == "codex")
   #expect(command["modelSelection"]?["model"]?.string == "gpt-6.2-sol")
 }
+
+@Test func `a chat's capsule counts only the threads it created that are still at work`() throws {
+  var shell = ShellState()
+  func thread(_ id: String, source: String, from: String, turn: String, approvals: Bool = false) -> String {
+    #"{"id":"\#(id)","projectId":"p","title":"\#(id)","runtimeMode":"auto","updatedAt":"2026-01-0\#(id.count)","archivedAt":null,"deletedAt":null,"session":null,"latestTurn":{"turnId":"t","state":"\#(turn)"},"hasPendingApprovals":\#(approvals),"creationSource":"\#(source)","sourceThreadId":"\#(from)"}"#
+  }
+  try shell.apply(
+    json(
+      #"{"kind":"snapshot","snapshot":{"projects":[],"threads":[\#(thread("a", source: "synara_mcp", from: "me", turn: "running")),\#(thread("bb", source: "synara_mcp", from: "me", turn: "completed", approvals: true)),\#(thread("ccc", source: "synara_mcp", from: "me", turn: "completed")),\#(thread("dddd", source: "provider_native", from: "me", turn: "running")),\#(thread("eeeee", source: "synara_mcp", from: "other", turn: "running"))]}}"#
+    ))
+  let active = shell.activeThreads(createdBy: "me")
+  #expect(active.map(\.id) == ["a", "bb"])
+  #expect(active.map(\.workStatus) == [.running, .needsYou])
+}

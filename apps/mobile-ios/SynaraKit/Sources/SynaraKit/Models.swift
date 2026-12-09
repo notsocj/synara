@@ -33,8 +33,23 @@ public struct ThreadSummary: Decodable, Identifiable, Hashable, Sendable {
   public let hasPendingApprovals: Bool?
   public let session: Session?
   public let latestTurn: LatestTurn?
+  public var hasPendingUserInput: Bool? = nil
+  /// "synara_mcp" when another chat created this one, with that chat in `sourceThreadId`.
+  public var creationSource: String? = nil
+  public var sourceThreadId: String? = nil
+  public var modelSelection: ModelSelection? = nil
+  public var latestReplyPreview: String? = nil
 
   public var isRunning: Bool { latestTurn?.state == "running" }
+
+  /// What a thread another chat created is doing, as the desktop's capsule shows it.
+  public enum WorkStatus: Sendable { case needsYou, running }
+
+  public var workStatus: WorkStatus? {
+    if hasPendingApprovals == true || hasPendingUserInput == true { return .needsYou }
+    if session?.status == "running" || session?.status == "connecting" || isRunning { return .running }
+    return nil
+  }
   public var isVisible: Bool { archivedAt == nil && deletedAt == nil }
 }
 
