@@ -7,11 +7,16 @@ struct ProviderMark: View {
   let provider: String
   var dotted = false
   var size: CGFloat = 18
+  private static let oneColor: Set = ["codex", "grok", "cursor", "devin", "droid", "pi"]
 
   var body: some View {
     Group {
       if UIImage(named: "provider-\(provider)") != nil {
-        Image("provider-\(provider)").resizable().scaledToFit()
+        // One-color logos follow the text color, so they read in light mode too.
+        Image("provider-\(provider)")
+          .renderingMode(Self.oneColor.contains(provider) ? .template : .original)
+          .resizable().scaledToFit()
+          .foregroundStyle(Theme.foreground)
       } else {
         SolarIcon("model", size: size).foregroundStyle(Theme.foreground)
       }
@@ -204,7 +209,7 @@ private struct ModelPicker: View {
                 if isOpen {
                   Capsule()
                     .fill(Theme.surfaceRaised)
-                    .overlay(Capsule().strokeBorder(.white.opacity(0.08)))
+                    .overlay(Capsule().strokeBorder(Theme.border))
                     .matchedGeometryEffect(id: "account", in: pills)
                 }
               }
@@ -314,7 +319,7 @@ private struct ModelPicker: View {
           } label: {
             Text(choice.title)
               .font(.system(size: 15, weight: isChosen ? .semibold : .regular))
-              .foregroundStyle(isChosen ? Color.black : Theme.foreground.opacity(0.85))
+              .foregroundStyle(isChosen ? Theme.onForeground : Theme.foreground.opacity(0.85))
               .padding(.horizontal, 14)
               .frame(height: 36)
               .background {
@@ -337,10 +342,10 @@ private struct ModelPicker: View {
 }
 
 /// A list row presses by dimming its background, like a grouped iOS list.
-private struct RowPressStyle: ButtonStyle {
+struct RowPressStyle: ButtonStyle {
   func makeBody(configuration: Configuration) -> some View {
     configuration.label
-      .background(configuration.isPressed ? Color.white.opacity(0.06) : .clear)
+      .background(configuration.isPressed ? Theme.selection : .clear)
       .animation(configuration.isPressed ? nil : Theme.quick, value: configuration.isPressed)
   }
 }

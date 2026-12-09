@@ -100,15 +100,6 @@ struct CheckpointRail: View {
     let anchorTick = anchorId.flatMap { id in ticks.lastIndex { checkpoints[$0].id == id } }
 
     ZStack(alignment: .topTrailing) {
-      // A soft plate behind the ticks while holding, so they read over the chat.
-      RoundedRectangle(cornerRadius: 18, style: .continuous)
-        .fill(.ultraThinMaterial)
-        .frame(width: magnifiedWidth + 20, height: height + 28)
-        .padding(.top, verticalPad - 14)
-        .padding(.trailing, max(trailingInset - 8, 0))
-        .opacity(isHolding ? 1 : 0)
-        .scaleEffect(isHolding || reduceMotion ? 1 : 0.96, anchor: .trailing)
-
       ForEach(Array(ticks.enumerated()), id: \.offset) { position, checkpoint in
         let y = CGFloat(position) * spacing
         Capsule()
@@ -156,7 +147,7 @@ struct CheckpointRail: View {
   private func scrub(ticks: [Int], spacing: CGFloat, height: CGFloat) -> some Gesture {
     DragGesture(minimumDistance: 0)
       .onChanged { value in
-        // A little past either end still holds the end tick, with the plate as the edge.
+        // A little past either end still holds the end tick.
         let y = min(max(value.location.y - verticalPad, -spacing), height + spacing)
         fingerY = y
         let tick = spacing > 0 ? Int((min(max(y, 0), height) / spacing).rounded()) : 0

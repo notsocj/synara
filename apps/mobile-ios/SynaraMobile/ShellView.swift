@@ -198,6 +198,7 @@ struct DrawerPan: UIGestureRecognizerRepresentable {
 
 private struct TopBar: View {
   @Environment(AppModel.self) private var model
+  @State private var isConfirmingUnpair = false
   let title: String?
   let subtitle: String?
   let status: AppModel.Status
@@ -230,7 +231,7 @@ private struct TopBar: View {
       Menu {
         Button(action: openSettings) { Label("Settings", image: "solar-settings") }
         Button { Task { await model.connect() } } label: { Label("Reconnect", image: "solar-refresh") }
-        Button(role: .destructive) { model.unpair() } label: { Label("Unpair This iPhone", image: "solar-unpair") }
+        Button(role: .destructive) { isConfirmingUnpair = true } label: { Label("Unpair This iPhone", image: "solar-unpair") }
       } label: {
         CircleButtonLabel {
           SolarIcon("more", size: 22)
@@ -247,6 +248,7 @@ private struct TopBar: View {
         .animation(Theme.quick, value: status)
       }
       .accessibilityLabel(status == .connected ? "More" : "More, not connected")
+      .confirmsUnpair($isConfirmingUnpair) { model.unpair() }
     }
     .padding(.horizontal, 16)
     .padding(.vertical, 6)
@@ -255,75 +257,164 @@ private struct TopBar: View {
 
 // MARK: - Home
 
-/// Shown when no chat is open: a greeting and the chats you were last in.
+/// Shown when no chat is open: a greeting by time of day, then the chats you were last in,
+/// grouped in one card so the screen reads as a list, not a stack of buttons.
 private struct HomeView: View {
   @Environment(AppModel.self) private var model
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   let open: (ThreadSummary) -> Void
   @State private var appeared = false
 
-  private var recent: [ThreadSummary] { Array(model.shell.recentThreads.prefix(3)) }
+  private var recent: [ThreadSummary] { Array(model.shell.recentThreads.prefix(6)) }
+  private var isLoading: Bool { model.shell.threads.isEmpty && model.status != .connected }
 
   var body: some View {
-    VStack(spacing: 28) {
-      VStack(spacing: 6) {
-        Text("Welcome back")
-          .font(.system(size: 22, weight: .semibold))
-          .foregroundStyle(Theme.foreground)
-        Text("Where should we pick up?")
-          .font(.system(size: 20))
-          .foregroundStyle(Theme.muted)
-      }
-      .opacity(appeared ? 1 : 0)
-      .offset(y: appeared || reduceMotion ? 0 : 8)
-
-      if model.shell.threads.isEmpty {
-        ProgressView().tint(Theme.muted)
-      } else {
-        VStack(spacing: 8) {
-          ForEach(Array(recent.enumerated()), id: \.element.id) { index, thread in
-            Button { open(thread) } label: {
-              RecentCard(thread: thread, project: model.shell.projects[thread.projectId]?.title)
-            }
-            .buttonStyle(PressableStyle())
-            .opacity(appeared ? 1 : 0)
-            .offset(y: appeared || reduceMotion ? 0 : 10)
-            .animation(Theme.enter.delay(0.06 + Double(index) * 0.05), value: appeared)
-          }
+    ScrollView {
+      VStack(alignment: .leading, spacing: 28) {
+        VStack(alignment: .leading, spacing: 6) {
+          Text(Self.greeting(for: .now))
+            .font(.system(size: 30, weight: .semibold))
+            .foregroundStyle(Theme.foreground)
+          Text(subtitle)
+            .font(.system(size: 17))
+            .foregroundStyle(Theme.muted)
+            .contentTransition(.opacity)
         }
-        .padding(.horizontal, 20)
+        .padding(.horizontal, 6)
+        .entrance(appeared, delay: 0, reduceMotion: reduceMotion)
+
+        VStack(alignment: .leading, spacing: 10) {
+          Text("Recent")
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(Theme.faint)
+            .textCase(.uppercase)
+            .padding(.horizontal, 6)
+          list
+        }
+        .entrance(appeared, delay: 0.06, reduceMotion: reduceMotion)
+      }
+      .padding(.horizontal, 16)
+      .padding(.top, 36)
+      .padding(.bottom, 40)
+    }
+    .scrollBounceBehavior(.basedOnSize)
+    .onAppear { withAnimation(Theme.enter) { appeared = true } }
+  }
+
+  private var subtitle: String {
+    let waiting = model.shell.recentThreads.filter { $0.workStatus == .needsYou }.count
+    let working = model.shell.recentThreads.filter { $0.workStatus == .running }.count
+    if waiting > 0 { return waiting == 1 ? "1 chat needs you" : "\(waiting) chats need you" }
+    if working > 0 { return working == 1 ? "1 chat is working" : "\(working) chats are working" }
+    return "Pick up where you left off"
+  }
+
+  @ViewBuilder private var list: some View {
+    VStack(spacing: 0) {
+      if isLoading {
+        ForEach(0..<3, id: \.self) { index in
+          RecentRow(title: "Loading a recent chat", detail: "project · now", provider: nil, status: nil)
+            .redacted(reason: .placeholder)
+          if index < 2 { divider }
+        }
+      } else if recent.isEmpty {
+        Text("No chats yet. Start one on your Mac.")
+          .font(.system(size: 15))
+          .foregroundStyle(Theme.muted)
+          .frame(maxWidth: .infinity, minHeight: 64)
+      } else {
+        ForEach(Array(recent.enumerated()), id: \.element.id) { index, thread in
+          Button { open(thread) } label: {
+            RecentRow(
+              title: thread.title,
+              detail: detail(for: thread),
+              provider: thread.modelSelection?.provider,
+              status: thread)
+          }
+          .buttonStyle(RowPressStyle())
+          if index < recent.count - 1 { divider }
+        }
       }
     }
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
-    .padding(.bottom, 60)
-    .onAppear { withAnimation(Theme.enter) { appeared = true } }
+    .background(Theme.surface, in: .rect(cornerRadius: 20, style: .continuous))
+    .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Theme.border))
+    .clipShape(.rect(cornerRadius: 20, style: .continuous))
+    .animation(Theme.quick, value: recent.map(\.id))
+  }
+
+  private var divider: some View {
+    Rectangle().fill(Theme.border).frame(height: 1).padding(.leading, 62)
+  }
+
+  private func detail(for thread: ThreadSummary) -> String {
+    let project = model.shell.projects[thread.projectId]?.title
+    let when = Self.date(thread.updatedAt).map { Self.ago($0) }
+    return [project, when].compactMap { $0 }.joined(separator: " · ")
+  }
+
+  static func greeting(for date: Date) -> String {
+    switch Calendar.current.component(.hour, from: date) {
+    case 5..<12: "Good morning"
+    case 12..<17: "Good afternoon"
+    case 17..<22: "Good evening"
+    default: "Still up?"
+    }
+  }
+
+  static func date(_ iso: String) -> Date? {
+    (try? Date(iso, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)))
+      ?? (try? Date(iso, strategy: .iso8601))
+  }
+
+  static func ago(_ date: Date) -> String {
+    if Date.now.timeIntervalSince(date) < 60 { return "now" }
+    return date.formatted(.relative(presentation: .named, unitsStyle: .abbreviated))
   }
 }
 
-private struct RecentCard: View {
-  let thread: ThreadSummary
-  let project: String?
+private extension View {
+  /// Fades and lifts in once, after `delay`. Reduce Motion keeps the fade and drops the lift.
+  func entrance(_ shown: Bool, delay: Double, reduceMotion: Bool) -> some View {
+    opacity(shown ? 1 : 0)
+      .offset(y: shown || reduceMotion ? 0 : 10)
+      .animation(Theme.enter.delay(delay), value: shown)
+  }
+}
+
+private struct RecentRow: View {
+  let title: String
+  let detail: String
+  let provider: String?
+  let status: ThreadSummary?
 
   var body: some View {
-    HStack(spacing: 12) {
-      VStack(alignment: .leading, spacing: 2) {
-        Text(thread.title)
+    HStack(spacing: 14) {
+      Group {
+        if let provider {
+          ProviderMark(provider: provider, size: 18)
+        } else {
+          SolarIcon("chat", size: 18).foregroundStyle(Theme.muted)
+        }
+      }
+      .frame(width: 34, height: 34)
+      .background(Theme.surfaceRaised, in: .circle)
+
+      VStack(alignment: .leading, spacing: 3) {
+        Text(title)
           .font(.system(size: 16, weight: .medium))
           .foregroundStyle(Theme.foreground)
           .lineLimit(1)
-        if let project {
-          Text(project).font(.system(size: 13)).foregroundStyle(Theme.muted).lineLimit(1)
-        }
+        Text(detail)
+          .font(.system(size: 13))
+          .foregroundStyle(Theme.muted)
+          .lineLimit(1)
       }
       Spacer(minLength: 8)
-      ThreadStatusMark(thread: thread)
-      SolarIcon("chevron-right", size: 16)
-        .foregroundStyle(Theme.faint)
+      if let status { ThreadStatusMark(thread: status) }
     }
-    .padding(.horizontal, 16)
-    .padding(.vertical, 13)
-    .background(Theme.surface, in: .rect(cornerRadius: 18, style: .continuous))
-    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Theme.border))
+    .padding(.horizontal, 14)
+    .padding(.vertical, 12)
+    .contentShape(.rect)
   }
 }
 

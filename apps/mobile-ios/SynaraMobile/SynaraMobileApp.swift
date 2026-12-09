@@ -4,12 +4,14 @@ import SwiftUI
 struct SynaraMobileApp: App {
   @State private var model = AppModel()
   @Environment(\.scenePhase) private var scenePhase
+  @AppStorage(Appearance.storageKey) private var appearance = Appearance.fallback
 
   var body: some Scene {
     WindowGroup {
       RootView()
         .environment(model)
-        .preferredColorScheme(.dark)
+        // Set on the window, so sheets follow and "System" truly hands back to iOS.
+        .onChange(of: appearance, initial: true) { old, new in Appearance.apply(new, animated: old != new) }
         .tint(Theme.foreground)
         .task { await model.connect() }
         .onChange(of: scenePhase) { _, phase in
@@ -47,6 +49,7 @@ struct RootView: View {
 
 private struct UnreachableView: View {
   @Environment(AppModel.self) private var model
+  @State private var isConfirmingUnpair = false
   let message: String
 
   var body: some View {
@@ -71,11 +74,11 @@ private struct UnreachableView: View {
         Button { Task { await model.connect() } } label: {
           Text("Try Again")
             .font(.system(size: 17, weight: .semibold))
-            .foregroundStyle(.black)
+            .foregroundStyle(Theme.onForeground)
             .frame(maxWidth: .infinity, minHeight: 52)
             .background(Theme.foreground, in: .capsule)
         }
-        Button { model.unpair() } label: {
+        Button { isConfirmingUnpair = true } label: {
           Text("Pair Again")
             .font(.system(size: 17, weight: .medium))
             .foregroundStyle(Theme.danger)
@@ -85,5 +88,6 @@ private struct UnreachableView: View {
       .buttonStyle(PressableStyle())
     }
     .padding(32)
+    .confirmsUnpair($isConfirmingUnpair) { model.unpair() }
   }
 }

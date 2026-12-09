@@ -409,7 +409,7 @@ struct CacheReviewCard: View {
         Text(primary ? "\(title) (recommended)" : title).font(.system(size: 15, weight: .semibold))
         Text(detail).font(.system(size: 13)).opacity(0.7)
       }
-      .foregroundStyle(primary ? Color.black : Theme.foreground)
+      .foregroundStyle(primary ? Theme.onForeground : Theme.foreground)
       .frame(maxWidth: .infinity, alignment: .leading)
       .padding(.horizontal, 14)
       .padding(.vertical, 10)
@@ -443,7 +443,7 @@ struct ApprovalCard: View {
           .lineLimit(6)
           .frame(maxWidth: .infinity, alignment: .leading)
           .padding(10)
-          .background(.black.opacity(0.35), in: .rect(cornerRadius: 10, style: .continuous))
+          .background(Theme.codeBackground, in: .rect(cornerRadius: 10, style: .continuous))
           .textSelection(.enabled)
       }
       HStack(spacing: 8) {
@@ -467,7 +467,7 @@ struct ApprovalCard: View {
     } label: {
       Text(title)
         .font(.system(size: 15, weight: primary ? .semibold : .medium))
-        .foregroundStyle(primary ? Color.black : Theme.foreground)
+        .foregroundStyle(primary ? Theme.onForeground : Theme.foreground)
         .padding(.horizontal, 14)
         .frame(height: 36)
         .background(primary ? AnyShapeStyle(Theme.foreground) : AnyShapeStyle(Theme.surface), in: .capsule)
@@ -538,7 +538,7 @@ struct Composer: View {
       RoundedRectangle(cornerRadius: 30, style: .continuous)
         .strokeBorder(
           LinearGradient(
-            colors: [.white.opacity(0.16), .white.opacity(0.05), .white.opacity(0.03)],
+            colors: [Theme.rim.opacity(0.16), Theme.rim.opacity(0.05), Theme.rim.opacity(0.03)],
             startPoint: .top, endPoint: .bottom),
           lineWidth: 1))
     .sensoryFeedback(trigger: model.isSending) { _, sending in sending ? .impact(weight: .light) : nil }
@@ -556,12 +556,12 @@ private struct ActionCircle: View {
   var body: some View {
     ZStack {
       if isBusy {
-        ProgressView().tint(.black)
+        ProgressView().tint(Theme.onForeground)
       } else {
         SolarIcon(icon, size: size)
       }
     }
-      .foregroundStyle(active ? Color.black : Theme.faint)
+      .foregroundStyle(active ? Theme.onForeground : Theme.faint)
       .frame(width: 36, height: 36)
       .background(active ? Theme.foreground : Theme.surface, in: .circle)
   }

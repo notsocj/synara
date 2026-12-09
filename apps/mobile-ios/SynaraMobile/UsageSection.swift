@@ -155,7 +155,6 @@ struct UsageSheet: View {
       }
     }
     .tint(Theme.foreground)
-    .preferredColorScheme(.dark)
   }
 }
 

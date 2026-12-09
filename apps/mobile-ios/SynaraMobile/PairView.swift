@@ -32,7 +32,7 @@ struct PairView: View {
           Button { isScanning = true } label: {
             Label { Text("Scan Pairing Code") } icon: { SolarIcon("qr", size: 22) }
               .font(.system(size: 17, weight: .semibold))
-              .foregroundStyle(.black)
+              .foregroundStyle(Theme.onForeground)
               .frame(maxWidth: .infinity, minHeight: 54)
               .background(Theme.foreground, in: .capsule)
           }

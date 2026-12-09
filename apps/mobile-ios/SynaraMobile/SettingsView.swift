@@ -14,6 +14,10 @@ struct SettingsView: View {
   var body: some View {
     NavigationStack {
       List {
+        Section("Appearance") {
+          AppearancePicker()
+        }
+        .listRowBackground(Theme.surface)
         macSection
         synaraSection
         usageSection
@@ -35,19 +39,12 @@ struct SettingsView: View {
           Button("Done") { dismiss() }.fontWeight(.semibold)
         }
       }
-      .confirmationDialog(
-        "Unpair this iPhone?", isPresented: $isConfirmingUnpair, titleVisibility: .visible
-      ) {
-        Button("Unpair", role: .destructive) {
-          dismiss()
-          app.unpair()
-        }
-      } message: {
-        Text("You'll need to scan a new code from your Mac to use Synara here again.")
+      .confirmsUnpair($isConfirmingUnpair) {
+        dismiss()
+        app.unpair()
       }
     }
     .tint(Theme.foreground)
-    .preferredColorScheme(.dark)
   }
 
   // MARK: Sections
@@ -198,5 +195,18 @@ struct SettingsView: View {
     let short = info?["CFBundleShortVersionString"] as? String ?? "–"
     let build = info?["CFBundleVersion"] as? String ?? "–"
     return "\(short) (\(build))"
+  }
+}
+
+extension View {
+  /// Asks before unpairing: once confirmed, this iPhone needs a new code from the Mac.
+  func confirmsUnpair(_ isPresented: Binding<Bool>, unpair: @escaping () -> Void) -> some View {
+    confirmationDialog("Unpair this iPhone?", isPresented: isPresented, titleVisibility: .visible) {
+      Button("Unpair", role: .destructive, action: unpair)
+      Button("Cancel", role: .cancel) {}
+    } message: {
+      Text("You'll need to scan a new code from your Mac to use Synara here again.")
+    }
+    .sensoryFeedback(.warning, trigger: isPresented.wrappedValue) { _, shown in shown }
   }
 }
