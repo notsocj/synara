@@ -11,20 +11,16 @@ struct ModelChip: View {
       Button { isPicking = true } label: {
         HStack(spacing: 6) {
           Text(model.modelTitle(selection))
-            .font(.system(size: 14, weight: .medium))
             .foregroundStyle(Theme.foreground.opacity(0.92))
           if let effort = model.effortTitle(selection) {
-            Text(effort)
-              .font(.system(size: 14))
-              .foregroundStyle(Theme.muted)
+            Text(effort).foregroundStyle(Theme.muted)
           }
-          SolarIcon("chevron-down", size: 12)
-            .foregroundStyle(Theme.muted)
         }
+        .font(.system(size: 15))
         .lineLimit(1)
-        .padding(.horizontal, 12)
-        .frame(height: 34)
-        .background(Theme.surface, in: .capsule)
+        .padding(.horizontal, 16)
+        .frame(height: 36)
+        .background(Theme.surfaceRaised, in: .capsule)
         .contentTransition(.opacity)
         .animation(Theme.quick, value: selection)
       }

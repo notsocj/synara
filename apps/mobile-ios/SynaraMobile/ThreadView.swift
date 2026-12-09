@@ -378,13 +378,14 @@ struct Composer: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 2) {
-      TextField("", text: $model.draft, prompt: Text("Message Synara").foregroundStyle(Theme.faint), axis: .vertical)
+      TextField("", text: $model.draft, prompt: Text("Ask Synara").foregroundStyle(Theme.muted), axis: .vertical)
         .lineLimit(1...6)
         .font(.system(size: 17))
         .foregroundStyle(Theme.foreground)
         .tint(Theme.foreground)
         .padding(.horizontal, 18)
-        .padding(.top, 14)
+        .padding(.top, 16)
+        .padding(.bottom, 6)
 
       HStack(spacing: 8) {
         ModelChip(model: model)
@@ -413,8 +414,15 @@ struct Composer: View {
       .padding(.trailing, 8)
       .padding(.bottom, 8)
     }
-    .background(Theme.card, in: .rect(cornerRadius: 26, style: .continuous))
-    .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(Theme.border))
+    .background(Theme.card, in: .rect(cornerRadius: 30, style: .continuous))
+    // Lit from above: a brighter rim on top that fades out down the sides.
+    .overlay(
+      RoundedRectangle(cornerRadius: 30, style: .continuous)
+        .strokeBorder(
+          LinearGradient(
+            colors: [.white.opacity(0.16), .white.opacity(0.05), .white.opacity(0.03)],
+            startPoint: .top, endPoint: .bottom),
+          lineWidth: 1))
     .sensoryFeedback(trigger: model.isSending) { _, sending in sending ? .impact(weight: .light) : nil }
     // Names for the chip; the account is fixed per chat, so this loads once.
     .task(id: model.modelSelection?.accountId) { await model.loadModels(using: app) }
