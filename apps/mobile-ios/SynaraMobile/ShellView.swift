@@ -111,8 +111,14 @@ struct ShellView: View {
   private func drawerDrag(width: CGFloat) -> DrawerPan {
     DrawerPan(
       // Only a mostly horizontal pan toward the closed side claims the touch; anything else scrolls.
-      shouldBegin: { velocity in
-        abs(velocity.x) > abs(velocity.y) * 1.3 && (isDrawerOpen ? velocity.x < 0 : velocity.x > 0)
+      shouldBegin: { velocity, translation in
+        if isDrawerOpen {
+          return abs(velocity.x) > abs(velocity.y) * 1.3 && velocity.x < 0
+        }
+        // Opening forgives a thumb's diagonal start: rightward and no steeper than about 50°,
+        // judged by where the finger went as well as how it was moving at that instant.
+        let rightward = { (p: CGPoint) in p.x > 0 && p.x >= abs(p.y) * 0.8 }
+        return rightward(velocity) || rightward(translation)
       },
       onChanged: { translation in
         if dragState != .tracking {
@@ -149,7 +155,7 @@ struct ShellView: View {
 /// A UIKit pan for the drawer. Unlike a SwiftUI drag, once it begins it cancels the touch for
 /// whatever is under the finger, so swiping across a chat row doesn't also open that chat.
 struct DrawerPan: UIGestureRecognizerRepresentable {
-  let shouldBegin: (CGPoint) -> Bool
+  let shouldBegin: (_ velocity: CGPoint, _ translation: CGPoint) -> Bool
   let onChanged: (CGFloat) -> Void
   let onEnded: (_ translation: CGFloat, _ velocity: CGFloat) -> Void
 
@@ -178,11 +184,11 @@ struct DrawerPan: UIGestureRecognizerRepresentable {
   }
 
   final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-    var shouldBegin: (CGPoint) -> Bool = { _ in false }
+    var shouldBegin: (CGPoint, CGPoint) -> Bool = { _, _ in false }
 
     func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
       guard let pan = recognizer as? UIPanGestureRecognizer else { return false }
-      return shouldBegin(pan.velocity(in: pan.view))
+      return shouldBegin(pan.velocity(in: pan.view), pan.translation(in: pan.view))
     }
 
     /// Vertical scrolling must wait for the drawer pan to decline a mostly horizontal swipe.
