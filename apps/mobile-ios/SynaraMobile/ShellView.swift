@@ -2,7 +2,8 @@ import SwiftUI
 import SynaraKit
 import UIKit
 
-/// The paired app: one chat on screen, with a drawer of projects and chats that slides in from the left.
+/// The paired app: one chat on screen, and a full-screen sidebar of projects and chats that
+/// cross-fades over it.
 struct ShellView: View {
   @Environment(AppModel.self) private var model
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -16,35 +17,36 @@ struct ShellView: View {
 
   var body: some View {
     GeometryReader { proxy in
-      let width = min(proxy.size.width * 0.84, 360)
-      let progress = drawerProgress(width: width)
+      // Like ChatGPT: the sidebar fills the screen and the two cross-fade through a blur, so
+      // there is no panel edge. A swipe across most of the screen opens or closes it.
+      let travel = proxy.size.width * 0.6
+      let progress = min(drawerProgress(width: travel), 1)
 
-      ZStack(alignment: .leading) {
+      ZStack {
+        main
+          .background { Theme.background.ignoresSafeArea() }
+          .blur(radius: reduceMotion || progress == 0 ? 0 : 14 * progress)
+          .opacity(1 - progress)
+          .allowsHitTesting(!isDrawerOpen)
+          .accessibilityHidden(isDrawerOpen)
+
         SidebarView(
           selectedThreadId: selectedThreadId,
           select: { open($0.id) },
           goHome: { open("") },
           openSettings: { isShowingSettings = true }
         )
-        .frame(width: width)
-        // The drawer travels a third as far as the chat, so the two read as layers.
-        .offset(x: reduceMotion ? 0 : (progress - 1) * width * 0.3)
-        .opacity(reduceMotion ? progress : 1)
-
-        // No corner or shadow: dimmed, the chat meets the drawer's near-black without an edge.
-        main
-          .background { Theme.background.ignoresSafeArea() }
-          .overlay {
-            Rectangle().fill(.black.opacity(0.43 * progress))
-              .ignoresSafeArea()
-              .allowsHitTesting(isDrawerOpen)
-              .onTapGesture { setDrawer(false) }
-          }
-          .offset(x: progress * width)
+        // It drifts in from the left and sharpens as it arrives; it leaves the same way.
+        .blur(radius: reduceMotion || progress == 1 ? 0 : 10 * (1 - progress))
+        .offset(x: reduceMotion ? 0 : -28 * (1 - progress))
+        .opacity(progress)
+        .allowsHitTesting(isDrawerOpen)
+        .accessibilityHidden(!isDrawerOpen)
+        .accessibilityAction(.escape) { setDrawer(false) }
       }
       .overlay { DrawerGlow().opacity(progress) }
       .background(Theme.sidebar)
-      .gesture(drawerDrag(width: width))
+      .gesture(drawerDrag(width: travel))
       .sheet(isPresented: $isShowingSettings) {
         SettingsView()
           .presentationBackground(Theme.background)
