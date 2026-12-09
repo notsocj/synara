@@ -44,7 +44,9 @@ struct UsageRings: View {
       Button(action: openFull) {
         HStack(spacing: 10) {
           ForEach(snapshots) { snapshot in
-            AccountRing(snapshot: snapshot, name: app.account(snapshot.id)?.name ?? snapshot.provider)
+            AccountRing(
+              snapshot: snapshot, name: app.account(snapshot.id)?.name ?? snapshot.provider,
+              dotted: app.isSiblingAccount(provider: snapshot.provider, instanceId: snapshot.id))
           }
           Spacer(minLength: 0)
           SolarIcon("chevron-right", size: 14)
@@ -65,6 +67,8 @@ struct UsageRings: View {
 private struct AccountRing: View {
   let snapshot: UsageSnapshot
   let name: String
+  /// The second account of a provider, marked like the desktop's account tabs.
+  let dotted: Bool
 
   private var fiveHour: UsageLimit? { snapshot.primaryLimits.first }
   private var weekly: UsageLimit? { snapshot.primaryLimits.count > 1 ? snapshot.primaryLimits[1] : nil }
@@ -73,19 +77,11 @@ private struct AccountRing: View {
     ZStack {
       if let fiveHour { Ring(fraction: fiveHour.fraction, width: 3) }
       if let weekly { Ring(fraction: weekly.fraction, width: 3).padding(5) }
-      Text(Self.initials(name))
-        .font(.system(size: 11, weight: .semibold))
-        .foregroundStyle(Theme.foreground.opacity(0.9))
+      ProviderMark(provider: snapshot.provider, dotted: dotted, size: 14)
     }
     .frame(width: 40, height: 40)
     .accessibilityLabel(
       "\(name): " + snapshot.primaryLimits.map { "\($0.window) \($0.percentText)" }.joined(separator: ", "))
-  }
-
-  /// "Claude Team" → "CT", "Grok" → "G".
-  static func initials(_ name: String) -> String {
-    let words = name.split(separator: " ")
-    return words.prefix(2).compactMap(\.first).map(String.init).joined().uppercased()
   }
 }
 
