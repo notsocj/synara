@@ -197,3 +197,23 @@ private func json(_ text: String) throws -> JSONValue {
   let plain = Command.sendMessage(threadId: "t", text: "hi", runtimeMode: "full-access", interactionMode: "default")
   #expect(plain["message"]?["attachments"]?.array == [])
 }
+
+@Test func `an exact slug wins when two models resolve to the same id`() throws {
+  let options = try json(
+    #"[{"slug":"default","name":"Default","resolvedModel":"claude-opus-5-5"},{"slug":"opus","name":"Opus","resolvedModel":"claude-opus-5-5"}]"#
+  ).decode([ModelOption].self)
+  #expect(ModelOption.find("opus", in: options)?.slug == "opus")
+  #expect(ModelOption.find("default", in: options)?.slug == "default")
+  #expect(ModelOption.find("claude-opus-5-5", in: options)?.slug == "default")
+  #expect(ModelOption.find("sonnet", in: options) == nil)
+}
+
+@Test func `a handoff carries the target account as a meta update`() {
+  let target = ModelSelection(provider: "codex", instanceId: "codex", model: "gpt-6.2-sol")
+  let command = Command.handoff(threadId: "t", to: target, commandId: "c1")
+  #expect(command["type"]?.string == "thread.meta.update")
+  #expect(command["commandId"]?.string == "c1")
+  #expect(command["providerHandoff"] == true)
+  #expect(command["modelSelection"]?["instanceId"]?.string == "codex")
+  #expect(command["modelSelection"]?["model"]?.string == "gpt-6.2-sol")
+}

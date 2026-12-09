@@ -42,6 +42,19 @@ final class ThreadModel {
     defer { isSending = false }
     error = nil
 
+    if switchesAccount, let target = pickedModel {
+      guard !state.isRunning, state.pendingApprovals.isEmpty else {
+        error = "Wait for the current reply to finish, then send again to switch to \(pickedAccountName ?? target.provider)."
+        return
+      }
+      do {
+        try await handOff(to: target)
+      } catch {
+        self.error = error.localizedDescription
+        return
+      }
+    }
+
     // Photos upload first; the message then carries the ids the Mac gave them.
     let sending = photos
     var uploaded: [JSONValue] = []
@@ -58,7 +71,7 @@ final class ThreadModel {
     do {
       try await connection.dispatch(
         Command.sendMessage(
-          threadId: threadId, text: text, runtimeMode: state.runtimeMode, interactionMode: state.interactionMode,
+          threadId: threadId, text: text, runtimeMode: sendRuntimeMode, interactionMode: state.interactionMode,
           modelSelection: pickedModel, attachments: uploaded))
       draft = ""
       photos.removeAll { photo in sending.contains { $0.id == photo.id } }
@@ -83,26 +96,53 @@ final class ThreadModel {
 
   // MARK: Model
 
-  /// The models the chat's account offers, once loaded.
-  private(set) var models: [ModelOption] = []
-  private(set) var modelsError: String?
+  /// Each account's models, keyed by account id, filled in as they load.
+  private(set) var catalogs: [String: [ModelOption]] = [:]
+  private(set) var catalogErrors: [String: String] = [:]
+  /// The name of the account a model was picked from, for messages about switching.
+  private var pickedAccountName: String?
 
+  /// The model the selection means, once its account's models are in.
+  func option(for selection: ModelSelection) -> ModelOption? {
+    catalogs[selection.accountId].flatMap { ModelOption.find(selection.model, in: $0) }
+  }
+
+  /// The chat's own account, so the chip can name its model.
   func loadModels(using app: AppModel) async {
-    guard let selection = modelSelection, models.isEmpty else { return }
-    do {
-      models = try await app.models(for: selection)
-      modelsError = nil
-    } catch {
-      modelsError = "Couldn't load models: \(error.localizedDescription)"
+    guard let selection = modelSelection else { return }
+    await loadCatalog(provider: selection.provider, instanceId: selection.instanceId, using: app)
+  }
+
+  /// Every account the picker lists, side by side.
+  func loadAllModels(using app: AppModel) async {
+    await withTaskGroup { group in
+      group.addTask { await self.loadModels(using: app) }
+      for account in app.usableAccounts {
+        group.addTask { await self.loadCatalog(provider: account.provider, instanceId: account.instanceId, using: app) }
+      }
     }
   }
 
-  func pick(_ option: ModelOption) {
-    guard var selection = modelSelection else { return }
-    selection.model = option.slug
+  private func loadCatalog(provider: String, instanceId: String?, using app: AppModel) async {
+    let key = instanceId ?? provider
+    guard catalogs[key] == nil else { return }
+    do {
+      catalogs[key] = try await app.models(provider: provider, instanceId: instanceId)
+      catalogErrors[key] = nil
+    } catch {
+      catalogErrors[key] = "Couldn't load models: \(error.localizedDescription)"
+    }
+  }
+
+  /// Picks a model on any account. Another account than the chat's hands the chat over to it
+  /// when the next message goes out, as the desktop does.
+  func pick(_ option: ModelOption, provider: String, instanceId: String?, accountName: String) {
+    let current = modelSelection
+    var selection = ModelSelection(provider: provider, instanceId: instanceId, model: option.slug)
+    selection.supportsAutoMode = option.supportsAutoMode
     // Keep only options the new model understands, so a level it lacks falls back to its default.
     let known = Set((option.optionDescriptors ?? []).map(\.id))
-    selection.options = selection.options?.filter { known.contains($0.key) }
+    selection.options = current?.options?.filter { known.contains($0.key) }
     if selection.options?.isEmpty == true { selection.options = nil }
     if let effort = option.effort, let level = selection.options?[effort.id]?.string,
       !(effort.options ?? []).contains(where: { $0.id == level })
@@ -110,6 +150,7 @@ final class ThreadModel {
       selection.options?[effort.id] = nil
     }
     pickedModel = selection
+    pickedAccountName = accountName
   }
 
   func pickEffort(_ level: String, descriptor: OptionDescriptor) {
@@ -121,13 +162,46 @@ final class ThreadModel {
   }
 
   func modelTitle(_ selection: ModelSelection) -> String {
-    models.first { $0.matches(selection.model) }?.title ?? selection.model
+    option(for: selection)?.title ?? selection.model
   }
 
   func effortTitle(_ selection: ModelSelection) -> String? {
-    guard let effort = models.first(where: { $0.matches(selection.model) })?.effort else { return nil }
+    guard let effort = option(for: selection)?.effort else { return nil }
     let level = selection.options?[effort.id]?.string ?? effort.defaultChoice?.id
     return effort.options?.first { $0.id == level }?.title
+  }
+
+  /// The picked model is on another account than the one the chat has been running on.
+  var switchesAccount: Bool {
+    guard let picked = pickedModel, let current = state.modelSelection else { return false }
+    return picked.accountId != current.accountId && (!state.messages.isEmpty || state.session != nil)
+  }
+
+  /// Asks the Mac to start the picked account in this chat, then waits for it to be ready.
+  private func handOff(to target: ModelSelection) async throws {
+    let name = pickedAccountName ?? target.provider
+    let commandId = UUID().uuidString.lowercased()
+    try await connection.dispatch(Command.handoff(threadId: threadId, to: target, commandId: commandId))
+    // Starting another agent (its CLI, sign-in, tools) can take a while.
+    let deadline = ContinuousClock.now + .seconds(120)
+    while ContinuousClock.now < deadline {
+      // shortcut: polls the followed activities; fine for one wait per send.
+      if state.activities.contains(where: { $0.id == "provider-handoff:\(commandId)" }) { return }
+      if let failed = state.activities.first(where: { $0.id == "provider-handoff-failed:\(commandId)" }) {
+        throw Connection.Failure.server("Couldn't switch to \(name): \(failed.detail ?? failed.summary)")
+      }
+      try await Task.sleep(for: .milliseconds(150))
+    }
+    throw Connection.Failure.server("\(name) is still starting. Send again once it's ready.")
+  }
+
+  /// "Approve for me" runs only on Codex and on Claude models that support it; elsewhere the
+  /// desktop falls back to asking for approval.
+  private var sendRuntimeMode: String {
+    guard state.runtimeMode == "auto", let picked = pickedModel else { return state.runtimeMode }
+    let claudeAuto = picked.supportsAutoMode ?? option(for: picked)?.supportsAutoMode ?? false
+    let supportsAuto = picked.provider == "codex" || (picked.provider == "claudeAgent" && claudeAuto)
+    return supportsAuto ? "auto" : "approval-required"
   }
 
   // MARK: Photos

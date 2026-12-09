@@ -4,6 +4,13 @@ import SynaraKit
 struct ThreadView: View {
   @State var model: ThreadModel
   @State private var openedFile: FileReference?
+  /// Pinned to the newest message; scrolling up by hand lets go, reaching the bottom takes hold.
+  @State private var isFollowing = true
+  @State private var isUserScrolling = false
+  /// Set by the jump button until the bottom is reached, so the fling it interrupted can't
+  /// count as scrolling away.
+  @State private var isJumping = false
+  @State private var visibleIds: Set<String> = []
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   private var rows: [TimelineRow] { model.state.timeline }
@@ -50,7 +57,11 @@ struct ThreadView: View {
       removal: .opacity)
   }
 
+  private enum BottomDistance { case atBottom, near, far }
+
   var body: some View {
+    let items = self.items
+    let checkpoints = Checkpoint.make(from: items)
     ScrollViewReader { proxy in
       ScrollView {
         LazyVStack(alignment: .leading, spacing: 18) {
@@ -70,6 +81,7 @@ struct ThreadView: View {
               .transition(.opacity)
           }
         }
+        .scrollTargetLayout()
         .padding(.horizontal, 18)
         .padding(.top, 8)
         .padding(.bottom, 20)
@@ -81,15 +93,69 @@ struct ThreadView: View {
       .scrollDismissesKeyboard(.interactively)
       .defaultScrollAnchor(.bottom)
       .onChange(of: rows.count) {
+        // Your own message always brings you back down.
+        if case .message(let message, _) = rows.last?.kind, message.role == "user" { isFollowing = true }
+        guard isFollowing else { return }
         let target: String? = showsWorking ? "working" : items.last?.id
         if let target { withAnimation(Theme.enter) { proxy.scrollTo(target, anchor: .bottom) } }
       }
       // Streaming updates arrive many times a second: follow them without animating.
       .onChange(of: tail) {
-        if let last = items.last { proxy.scrollTo(last.id, anchor: .bottom) }
+        if isFollowing, let last = items.last { proxy.scrollTo(last.id, anchor: .bottom) }
       }
+      .onScrollPhaseChange { _, phase in
+        isUserScrolling = phase == .interacting || phase == .decelerating
+        if phase == .interacting { isJumping = false }
+      }
+      .onScrollGeometryChange(for: BottomDistance.self) { geometry in
+        let distance = geometry.contentSize.height + geometry.contentInsets.bottom - geometry.visibleRect.maxY
+        return distance < 40 ? .atBottom : distance < 200 ? .near : .far
+      } action: { _, distance in
+        if distance == .atBottom {
+          isFollowing = true
+          isJumping = false
+        } else if distance == .far, isUserScrolling, !isJumping {
+          isFollowing = false
+        }
+      }
+      .onScrollTargetVisibilityChange(idType: String.self, threshold: 0.01) { visibleIds = Set($0) }
       .overlay {
         if !model.state.isLoaded { ProgressView().tint(Theme.muted) }
+      }
+      .overlay(alignment: .bottom) {
+        if !isFollowing {
+          JumpToLatestButton {
+            isFollowing = true
+            isJumping = true
+            guard let target = showsWorking ? "working" : items.last?.id else { return }
+            if isUserScrolling {
+              // Mid-fling, an animated scroll loses to the momentum; a direct jump stops it.
+              proxy.scrollTo(target, anchor: .bottom)
+            } else {
+              withAnimation(Theme.enter) { proxy.scrollTo(target, anchor: .bottom) }
+            }
+          }
+          .padding(.bottom, 12)
+          .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.9)).combined(with: .offset(y: 8)))
+        }
+      }
+      .animation(Theme.quick, value: isFollowing)
+      .overlay(alignment: .trailing) {
+        if checkpoints.count > 1 {
+          GeometryReader { geometry in
+            let (anchor, visible) = readingPosition(checkpoints, items: items)
+            CheckpointRail(
+              checkpoints: checkpoints, anchorId: anchor, visibleIds: visible,
+              maxHeight: min(geometry.size.height * 0.5, 380)
+            ) { checkpoint in
+              isFollowing = false
+              proxy.scrollTo(checkpoint.id, anchor: .top)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+          }
+          .frame(width: 44)
+          .transition(.opacity)
+        }
       }
     }
     .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -149,6 +215,48 @@ struct ThreadView: View {
     .sensoryFeedback(trigger: model.state.pendingApprovals.count) { old, new in
       new > old ? .warning : nil
     }
+  }
+}
+
+extension ThreadView {
+  /// The message the reader is in (the last one sent at or above the top of the screen), and
+  /// every message whose turn shows on screen.
+  fileprivate func readingPosition(_ checkpoints: [Checkpoint], items: [ChatItem]) -> (String?, Set<String>) {
+    let index = Dictionary(items.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
+    let shown = visibleIds.compactMap { index[$0] }
+    guard let first = shown.min(), let last = shown.max() else { return (checkpoints.last?.id, []) }
+    let anchor = checkpoints.last { $0.index <= first }?.id ?? checkpoints.first?.id
+    var visible: Set<String> = []
+    for (position, checkpoint) in checkpoints.enumerated() {
+      let end = position + 1 < checkpoints.count ? checkpoints[position + 1].index - 1 : items.count - 1
+      if checkpoint.index <= last, end >= first { visible.insert(checkpoint.id) }
+    }
+    return (anchor, visible)
+  }
+}
+
+/// Shows once you scroll up through the chat; takes you back to the newest message.
+private struct JumpToLatestButton: View {
+  let action: () -> Void
+  @State private var taps = 0
+
+  var body: some View {
+    Button {
+      taps += 1
+      action()
+    } label: {
+      Image(systemName: "arrow.down")
+        .font(.system(size: 16, weight: .semibold))
+        .foregroundStyle(Theme.foreground)
+        .frame(width: 40, height: 40)
+        .background(Theme.card, in: .circle)
+        .overlay(Circle().strokeBorder(Theme.border))
+        .shadow(color: .black.opacity(0.4), radius: 12, y: 4)
+        .contentShape(.circle)
+    }
+    .buttonStyle(PressableStyle(scale: 0.9))
+    .accessibilityLabel("Jump to latest message")
+    .sensoryFeedback(.impact(weight: .light, intensity: 0.6), trigger: taps)
   }
 }
 

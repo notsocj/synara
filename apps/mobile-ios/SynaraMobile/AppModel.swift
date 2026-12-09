@@ -22,6 +22,8 @@ final class AppModel {
   private(set) var macSettings: MacSettings?
   private var shellTask: Task<Void, Never>?
   private var pollTask: Task<Void, Never>?
+  private var retryTask: Task<Void, Never>?
+  private var retryDelay: Duration = .seconds(1)
   private var modelCache: [String: [ModelOption]] = [:]
 
   init() {
@@ -36,33 +38,52 @@ final class AppModel {
   }
 
   func unpair() {
+    retryTask?.cancel()
     disconnect()
     PairingStore.delete()
     shell = ShellState()
     status = .unpaired
   }
 
-  func connect() async {
+  /// `quietly` keeps the current screen during an automatic retry instead of showing "Connecting…".
+  func connect(quietly: Bool = false) async {
     guard let pairing = PairingStore.load() else {
       status = .unpaired
       return
     }
     disconnect()
-    status = .connecting
+    if !quietly { status = .connecting }
     let connection = Connection(pairing: pairing)
     connection.onClose = { [weak self, weak connection] error in
       guard let self, self.connection === connection else { return }
       self.status = .failed(error.localizedDescription)
+      self.retryLater()
     }
     do {
       try await connection.connect()
     } catch {
       status = .failed(error.localizedDescription)
+      if case Connection.Failure.unauthorized = error { return }
+      retryLater()
       return
     }
+    retryDelay = .seconds(1)
     self.connection = connection
     shellTask = Task { await followShell(connection) }
     pollTask = Task { await poll(connection) }
+  }
+
+  /// A socket dropped while the app is open (Wi-Fi to cellular, the Mac waking) comes back by
+  /// itself, backing off up to 30s. iOS suspends this in the background; returning reconnects.
+  private func retryLater() {
+    retryTask?.cancel()
+    let delay = retryDelay
+    retryDelay = min(retryDelay * 2, .seconds(30))
+    retryTask = Task {
+      try? await Task.sleep(for: delay)
+      guard !Task.isCancelled, case .failed = status else { return }
+      await connect(quietly: true)
+    }
   }
 
   func disconnect() {
@@ -134,14 +155,18 @@ final class AppModel {
     return ready.sorted { (order[$0.id] ?? .max) < (order[$1.id] ?? .max) }
   }
 
-  func models(for selection: ModelSelection) async throws -> [ModelOption] {
-    if let cached = modelCache[selection.accountId] { return cached }
+  /// Accounts a message can run on right now, in the desktop's order.
+  var usableAccounts: [ProviderAccount] { accounts.filter { $0.available != false } }
+
+  func models(provider: String, instanceId: String?) async throws -> [ModelOption] {
+    let key = instanceId ?? provider
+    if let cached = modelCache[key] { return cached }
     guard let connection else { throw Connection.Failure.closed }
-    var payload: [String: JSONValue] = ["provider": .string(selection.provider)]
-    if let instanceId = selection.instanceId { payload["instanceId"] = .string(instanceId) }
+    var payload: [String: JSONValue] = ["provider": .string(provider)]
+    if let instanceId { payload["instanceId"] = .string(instanceId) }
     let value = try await connection.call("provider.listModels", payload: .object(payload))
     let models = try (value["models"] ?? .null).decode([ModelOption].self)
-    modelCache[selection.accountId] = models
+    modelCache[key] = models
     return models
   }
 

@@ -43,12 +43,20 @@ public struct ModelOption: Decodable, Identifiable, Hashable, Sendable {
   public let name: String?
   public let resolvedModel: String?
   public let optionDescriptors: [OptionDescriptor]?
+  /// Claude models say whether they can run in Auto ("Approve for me").
+  public let supportsAutoMode: Bool?
 
   public var id: String { slug }
   public var title: String { name ?? slug }
 
   /// Threads store either the slug ("opus") or the resolved id ("claude-opus-5-5").
   public func matches(_ model: String) -> Bool { slug == model || resolvedModel == model }
+
+  /// The one option a stored model means. Several slugs can resolve to the same id
+  /// ("default" and "opus"), so an exact slug wins over a resolved match.
+  public static func find(_ model: String, in options: [ModelOption]) -> ModelOption? {
+    options.first { $0.slug == model } ?? options.first { $0.resolvedModel == model }
+  }
 
   /// The reasoning-effort choice, when the model has one ("effort" on Claude, "reasoningEffort" elsewhere).
   public var effort: OptionDescriptor? {

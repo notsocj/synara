@@ -229,6 +229,8 @@ public final class Connection {
 
   private func fail(with error: any Error) {
     guard socket != nil else { return }
+    // Socket errors read like "Protocol error"; callers get one plain reason instead.
+    let error = (error as? Failure) ?? Failure.closed
     socket?.cancel(with: .normalClosure, reason: nil)
     socket = nil
     readTask?.cancel()

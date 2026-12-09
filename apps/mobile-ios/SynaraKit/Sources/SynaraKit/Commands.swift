@@ -30,6 +30,19 @@ public enum Command {
     return command
   }
 
+  /// Moves the chat to another account before its next message, like the desktop composer.
+  /// The Mac starts that account and appends `provider-handoff:<commandId>` when it is ready,
+  /// or `provider-handoff-failed:<commandId>` with the reason.
+  public static func handoff(threadId: String, to selection: ModelSelection, commandId: String) -> JSONValue {
+    [
+      "type": "thread.meta.update",
+      "commandId": .string(commandId),
+      "threadId": .string(threadId),
+      "modelSelection": (try? JSONValue(encoding: selection)) ?? .null,
+      "providerHandoff": true,
+    ]
+  }
+
   public enum Decision: String, Sendable {
     case accept, acceptForSession, decline
   }
