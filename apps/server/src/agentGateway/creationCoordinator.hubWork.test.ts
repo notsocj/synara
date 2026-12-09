@@ -272,20 +272,33 @@ layer("Hub work creation saga", (it) => {
     );
   }
 
-  it.effect("keeps approval-required as the default outside Hub work for an Auto caller", () =>
-    Effect.gen(function* () {
-      const fixture = yield* makeFixture("non-hub-mode", "auto");
-      const result = yield* fixture.handler(INPUT, {
-        kind: "provider-session",
-        callerThreadId: CALLER_ID,
-        callerTurnId: "ordinary-turn",
-        assertAuthority: () => Effect.void,
-      });
-      assert.notEqual(result.isError, true);
-      const create = fixture.commands.find((command) => command.type === "thread.create");
-      assert.equal(create?.runtimeMode, "approval-required");
-    }),
-  );
+  for (const { target, expected } of [
+    { target: TARGET, expected: "auto" },
+    { target: { provider: "claudeAgent", model: TARGET.model }, expected: "approval-required" },
+  ] as const) {
+    it.effect(
+      `gives ${target.provider} threads ${expected} outside Hub work for an Auto caller`,
+      () =>
+        Effect.gen(function* () {
+          const fixture = yield* makeFixture(`non-hub-mode-${target.provider}`, "auto");
+          const result = yield* fixture.handler(
+            {
+              requestId: `non-hub-${target.provider}`,
+              threads: [{ ...INPUT.threads[0]!, target }],
+            },
+            {
+              kind: "provider-session",
+              callerThreadId: CALLER_ID,
+              callerTurnId: "ordinary-turn",
+              assertAuthority: () => Effect.void,
+            },
+          );
+          assert.notEqual(result.isError, true);
+          const create = fixture.commands.find((command) => command.type === "thread.create");
+          assert.equal(create?.runtimeMode, expected);
+        }),
+    );
+  }
 
   it.effect(
     "creates from a durable Hub task without a provider turn and replays the committed worker link",

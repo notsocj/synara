@@ -693,8 +693,13 @@ export const makeCreateThreadsHandler = Effect.fn(function* (
                   capabilities: context.capabilities,
                 })
               : null;
+          // An Auto caller's threads stay in Auto when their model supports it.
           const inheritedRuntimeMode =
-            context.kind === "hub-work" ? context.inheritedRuntimeMode : undefined;
+            context.kind === "hub-work"
+              ? context.inheritedRuntimeMode
+              : context.kind !== "external-client" && caller!.runtimeMode === "auto"
+                ? ("auto" as const)
+                : undefined;
           const runtimeModeFor = (selection: ModelSelection): RuntimeMode =>
             externalPolicy?.runtimeMode ??
             spec.runtimeMode ??
