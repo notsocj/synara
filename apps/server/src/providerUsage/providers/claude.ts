@@ -4,7 +4,7 @@
 // hex-encoded) read-only, and calls the OAuth usage endpoint, mapping the 5h/weekly windows,
 // the per-model weekly windows (Fable, Sonnet, Opus) + extra-usage credits.
 //
-// Token freshness is delegated to the Claude CLI (`claude auth status` under the shared
+// Token freshness is delegated to the Claude CLI (`claude plugin list` under the shared
 // auth-status lock). Anthropic rotates the single-use refresh token on every redemption, so
 // this process must never call the OAuth token endpoint with a credential the CLI owns:
 // consuming that refresh token without writing the rotation back to the CLI's store would
@@ -400,7 +400,9 @@ const defaultAuthNudgeDeps: ClaudeAuthNudgeDeps = {
     // `execProcessFile` (rather than node's `execFile`) resolves the CLI through
     // the shared platform boundary and keeps its console window hidden, so this
     // background probe cannot flash a terminal on Windows.
-    await execFileAsync(input.binaryPath, ["auth", "status"], {
+    // `auth status` stopped refreshing an expired login (Claude Code 2.1.x); `plugin list`
+    // still loads the OAuth session, so the CLI rotates and saves its own token.
+    await execFileAsync(input.binaryPath, ["plugin", "list"], {
       encoding: "utf8",
       timeout: AUTH_NUDGE_TIMEOUT_MS,
       env: buildClaudeProcessEnv({
