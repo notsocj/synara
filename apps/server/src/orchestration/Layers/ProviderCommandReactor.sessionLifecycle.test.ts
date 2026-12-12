@@ -1942,6 +1942,50 @@ describe("ProviderCommandReactor", () => {
     },
   );
 
+  it("starts Claude fresh with transcript context when Auto mode startup finds the resumed conversation missing", async () => {
+    const harness = await createHarness({
+      threadModelSelection: { provider: "claudeAgent", model: "claude-opus-5-5" },
+    });
+    const threadId = ThreadId.makeUnsafe("thread-1");
+    const now = new Date().toISOString();
+
+    await dispatchHarnessUserTurn(harness, {
+      messageId: "claude-missing-conversation-seed",
+      text: "Keep the release channel on delta.",
+      createdAt: now,
+    });
+    await waitFor(() => harness.sendTurn.mock.calls.length === 1);
+    await Effect.runPromise(harness.stopRuntimeSession({ threadId }));
+    harness.startSession.mockImplementationOnce(() =>
+      Effect.fail(
+        new ProviderAdapterValidationError({
+          provider: "claudeAgent",
+          operation: "startSession",
+          issue:
+            'Claude model capability discovery failed while verifying Auto mode support for "claude-opus-5-5": ' +
+            "Claude Code returned an error result: No conversation found with session ID: 63015777-c195-4f15-91bd-ef37d13b55d7",
+        }),
+      ),
+    );
+
+    await dispatchHarnessUserTurn(harness, {
+      messageId: "claude-missing-conversation-follow-up",
+      text: "Which release channel should we use?",
+      createdAt: now,
+    });
+    await waitFor(async () => {
+      const thread = await readHarnessThread(harness);
+      return harness.sendTurn.mock.calls.length === 2 || thread?.session?.status === "error";
+    });
+
+    expect(harness.clearSessionResumeCursor).toHaveBeenCalledTimes(1);
+    expect(harness.sendTurn.mock.calls).toHaveLength(2);
+    const retryInput = harness.sendTurn.mock.calls[1]?.[0] as { readonly input?: string };
+    expect(retryInput.input).toContain("<thread_context>");
+    expect(retryInput.input).toContain("Keep the release channel on delta.");
+    expect(retryInput.input?.match(/Which release channel should we use\?/g)).toHaveLength(1);
+  });
+
   it("does not retry a stale OpenCode resume when cursor cleanup fails", async () => {
     const harness = await createHarness({
       threadModelSelection: { provider: "opencode", model: "openai/gpt-5" },

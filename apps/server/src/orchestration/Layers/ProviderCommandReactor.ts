@@ -1027,7 +1027,8 @@ function isStaleClaudeResumeError(error: unknown): boolean {
       error.detail.toLowerCase().includes("no conversation found with session id")
     );
   }
-  return String(error).toLowerCase().includes("no conversation found with session id");
+  const message = error instanceof Error ? error.message : String(error);
+  return message.toLowerCase().includes("no conversation found with session id");
 }
 
 function isOpenCodeCompatibleResumeError(error: unknown): boolean {
@@ -3392,7 +3393,12 @@ const make = Effect.gen(function* () {
         nativeResumeFailed: outcome.nativeResumeAttempted && !outcome.nativeResumeSucceeded,
       })),
       Effect.catch((error) => {
-        if (!isOpenCodeCompatibleResumeError(error)) {
+        // Claude in Auto mode checks the model while starting, so a resume id
+        // whose conversation is gone fails here instead of at the first send.
+        if (
+          !isOpenCodeCompatibleResumeError(error) &&
+          !(preferredProvider === "claudeAgent" && isStaleClaudeResumeError(error))
+        ) {
           return Effect.fail(error);
         }
         return Effect.gen(function* () {
@@ -3401,7 +3407,7 @@ const make = Effect.gen(function* () {
             cause: error,
           });
           yield* Effect.logWarning(
-            "provider command reactor retrying OpenCode-compatible session without stale resume",
+            "provider command reactor retrying session without stale resume",
             {
               threadId,
               provider: preferredProvider,
@@ -3411,6 +3417,10 @@ const make = Effect.gen(function* () {
             undefined,
             registerPriorTranscriptBootstrapOnFreshStart,
           );
+          // OpenCode re-sends the transcript on any fresh start; Claude needs it marked.
+          if (preferredProvider === "claudeAgent" && shouldRegisterContextBootstrap) {
+            freshSessionContextBootstrapThreadIds.add(threadId);
+          }
           return { ...recoveryOutcome, nativeResumeFailed: true };
         });
       }),
