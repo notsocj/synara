@@ -65,6 +65,7 @@ import {
   KeyboardIcon,
   BellIcon,
   type LucideIcon,
+  MessageCircleIcon,
   NewThreadIcon,
   PencilIcon,
   PinIcon,
@@ -8688,6 +8689,16 @@ export default function Sidebar() {
                             />
                           );
                         })}
+                        {/* New chat sits right under New thread: opens the home-chat draft
+                        without picking a project, same as the Chats section's + button. */}
+                        <SidebarPrimaryAction
+                          icon={MessageCircleIcon}
+                          iconClassName="size-3.5"
+                          label={t("workspace:sections_newChat")}
+                          onClick={() => {
+                            void handleCreateHomeChat();
+                          }}
+                        />
                       </SidebarMenu>
                     </SidebarGroup>
                   ) : null}
