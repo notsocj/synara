@@ -32,7 +32,8 @@ struct RootView: View {
       switch model.status {
       case .unpaired:
         PairView().transition(.opacity)
-      case .connecting where model.connection == nil:
+      // With the cached sidebar on hand, the shell shows at once and its dot says it's connecting.
+      case .connecting where model.connection == nil && model.shell.threads.isEmpty:
         VStack(spacing: 14) {
           ProgressView().tint(Theme.muted)
           Text("Connecting to your Mac…").font(.system(size: 15)).foregroundStyle(Theme.muted)

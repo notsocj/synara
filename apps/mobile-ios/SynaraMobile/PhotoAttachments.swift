@@ -64,18 +64,54 @@ struct PhotoButton: View {
   }
 
   private func add(_ picked: [PhotosPickerItem]) async {
-    var failed = false
-    for item in picked {
-      guard model.photos.count < ThreadModel.maxPhotos else { break }
-      guard let data = try? await item.loadTransferable(type: Data.self),
-        let photo = await PendingPhoto.make(from: data)
-      else {
-        failed = true
-        continue
+    var images: [Data?] = []
+    for item in picked.prefix(room) { images.append(try? await item.loadTransferable(type: Data.self)) }
+    await model.attachPhotos(images)
+  }
+}
+
+/// Shows while the clipboard holds an image; a tap adds it to the next message. The system
+/// paste button reads the clipboard without iOS asking "Allow Paste?" every time.
+struct PasteImageButton: View {
+  @Bindable var model: ThreadModel
+  @State private var hasImage = UIPasteboard.general.hasImages
+
+  var body: some View {
+    ZStack {
+      if hasImage && model.photos.count < ThreadModel.maxPhotos && !model.isSending {
+        PasteButton(supportedContentTypes: [.image]) { providers in
+          Task {
+            var images: [Data?] = []
+            for provider in providers { images.append(await provider.imageData()) }
+            await model.attachPhotos(images)
+          }
+        }
+        .labelStyle(.iconOnly)
+        .buttonBorderShape(.circle)
+        .tint(Theme.surfaceRaised)
+        .foregroundStyle(Theme.foreground)
+        .accessibilityLabel("Paste image")
+        .transition(.opacity.combined(with: .scale(scale: 0.9)))
       }
-      withAnimation(Theme.quick) { model.photos.append(photo) }
     }
-    if failed { model.reportPhotoError() }
+    .animation(Theme.quick, value: hasImage)
+    // Copying in another app doesn't notify this one, so check again on return too.
+    .onReceive(NotificationCenter.default.publisher(for: UIPasteboard.changedNotification)) { _ in refresh() }
+    .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+      refresh()
+    }
+  }
+
+  private func refresh() { hasImage = UIPasteboard.general.hasImages }
+}
+
+extension NSItemProvider {
+  /// The image's original bytes (PNG, JPEG, HEIC…), or nil if it can't be read.
+  func imageData() async -> Data? {
+    await withCheckedContinuation { continuation in
+      // Called on a background queue, so it must not inherit the main actor.
+      _ = loadDataRepresentation(for: .image) { @Sendable data, _ in continuation.resume(returning: data) }
+    }
   }
 }
 

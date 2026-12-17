@@ -483,12 +483,29 @@ struct ApprovalCard: View {
 struct Composer: View {
   @Bindable var model: ThreadModel
   @Environment(AppModel.self) private var app
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @FocusState private var isFocused: Bool
 
   private var hasText: Bool { !model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
   private var canSend: Bool { hasText || !model.photos.isEmpty }
   private var showsStop: Bool { model.state.isRunning && !canSend }
 
   var body: some View {
+    VStack(spacing: 8) {
+      if !model.skillSuggestions.isEmpty {
+        SkillSuggestions(model: model)
+          .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 6)))
+      }
+      card
+    }
+    .animation(Theme.quick, value: model.skillSuggestions.isEmpty)
+    // Skills load the first time the user starts naming one.
+    .task(id: model.skillQuery != nil) {
+      if model.skillQuery != nil { await model.loadSkills() }
+    }
+  }
+
+  private var card: some View {
     VStack(alignment: .leading, spacing: 2) {
       if !model.photos.isEmpty {
         PhotoStrip(model: model)
@@ -496,6 +513,7 @@ struct Composer: View {
       }
       TextField("", text: $model.draft, prompt: Text("Ask Synara").foregroundStyle(Theme.muted), axis: .vertical)
         .lineLimit(1...6)
+        .focused($isFocused)
         .font(.system(size: 17))
         .foregroundStyle(Theme.foreground)
         .tint(Theme.foreground)
@@ -505,6 +523,19 @@ struct Composer: View {
 
       HStack(spacing: 8) {
         PhotoButton(model: model)
+        PasteImageButton(model: model)
+        Button {
+          model.startSkillMention()
+          isFocused = true
+        } label: {
+          Text("/")
+            .font(.system(size: 18, weight: .medium, design: .rounded))
+            .foregroundStyle(Theme.foreground.opacity(0.92))
+            .frame(width: 36, height: 36)
+            .background(Theme.surfaceRaised, in: .circle)
+        }
+        .buttonStyle(PressableStyle(scale: 0.9))
+        .accessibilityLabel("Use a skill")
         ModelChip(model: model)
         Spacer(minLength: 0)
         ZStack {
@@ -564,5 +595,46 @@ private struct ActionCircle: View {
       .foregroundStyle(active ? Theme.onForeground : Theme.faint)
       .frame(width: 36, height: 36)
       .background(active ? Theme.foreground : Theme.surface, in: .circle)
+  }
+}
+
+/// Skills matching the "/" being typed; a tap writes the full name into the message.
+private struct SkillSuggestions: View {
+  @Bindable var model: ThreadModel
+
+  var body: some View {
+    ScrollView {
+      LazyVStack(alignment: .leading, spacing: 0) {
+        ForEach(model.skillSuggestions) { skill in
+          Button {
+            model.insert(skill)
+          } label: {
+            VStack(alignment: .leading, spacing: 2) {
+              Text("/" + skill.name)
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(Theme.foreground)
+              if let summary = skill.summary {
+                Text(summary)
+                  .font(.system(size: 13))
+                  .foregroundStyle(Theme.muted)
+                  .lineLimit(1)
+              }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 9)
+            .contentShape(.rect)
+          }
+          .buttonStyle(PressableStyle(scale: 0.98))
+          .accessibilityHint(skill.summary ?? "")
+        }
+      }
+      .padding(.vertical, 6)
+    }
+    .scrollIndicators(.hidden)
+    .frame(maxHeight: 240)
+    .fixedSize(horizontal: false, vertical: true)
+    .background(Theme.card, in: .rect(cornerRadius: 22, style: .continuous))
+    .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Theme.border))
   }
 }

@@ -28,11 +28,14 @@ final class AppModel {
 
   init() {
     status = PairingStore.load() == nil ? .unpaired : .connecting
+    // The sidebar as it last looked, so launch doesn't wait on the Mac to show it.
+    if status == .connecting { Task { await restoreShell() } }
   }
 
   func pair(code: String) throws {
     let pairing = try Pairing(code: code)
     try PairingStore.save(pairing)
+    forgetCache()
     status = .connecting
     Task { await connect() }
   }
@@ -41,8 +44,36 @@ final class AppModel {
     retryTask?.cancel()
     disconnect()
     PairingStore.delete()
-    shell = ShellState()
+    forgetCache()
     status = .unpaired
+  }
+
+  // MARK: Local cache
+
+  private var shellSaveTask: Task<Void, Never>?
+
+  private func restoreShell() async {
+    guard let cache = await LocalStore.shared.shell(), shell.threads.isEmpty, shell.projects.isEmpty else { return }
+    shell = ShellState(cache: cache)
+  }
+
+  /// The shell changes often while chats run; write it at most every few seconds.
+  private func scheduleShellSave() {
+    guard shellSaveTask == nil else { return }
+    shellSaveTask = Task { [weak self] in
+      try? await Task.sleep(for: .seconds(3))
+      guard let self, !Task.isCancelled else { return }
+      shellSaveTask = nil
+      await LocalStore.shared.saveShell(shell.cache)
+    }
+  }
+
+  /// Another Mac, or none: nothing from the old one may show.
+  private func forgetCache() {
+    shellSaveTask?.cancel()
+    shellSaveTask = nil
+    shell = ShellState()
+    Task { await LocalStore.shared.clear() }
   }
 
   /// `quietly` keeps the current screen during an automatic retry instead of showing "Connecting…".
@@ -102,6 +133,7 @@ final class AppModel {
       for try await item in connection.stream("orchestration.subscribeShell", payload: [:]) {
         try shell.apply(item)
         if status != .connected { status = .connected }
+        scheduleShellSave()
       }
     } catch {
       if !Task.isCancelled { status = .failed(error.localizedDescription) }

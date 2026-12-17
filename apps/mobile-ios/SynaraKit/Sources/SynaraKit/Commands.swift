@@ -7,18 +7,23 @@ public enum Command {
 
   public static func sendMessage(
     threadId: String, text: String, runtimeMode: String, interactionMode: String,
-    modelSelection: ModelSelection? = nil, attachments: [JSONValue] = []
+    modelSelection: ModelSelection? = nil, attachments: [JSONValue] = [], skills: [Skill] = []
   ) -> JSONValue {
+    var message: [String: JSONValue] = [
+      "messageId": newId(),
+      "role": "user",
+      "text": .string(text),
+      "attachments": .array(attachments),
+    ]
+    // The agent loads each skill the text mentions from the path the Mac gave for it.
+    if !skills.isEmpty {
+      message["skills"] = .array(skills.map { ["name": .string($0.name), "path": .string($0.path)] })
+    }
     var command: JSONValue = [
       "type": "thread.turn.start",
       "commandId": newId(),
       "threadId": .string(threadId),
-      "message": [
-        "messageId": newId(),
-        "role": "user",
-        "text": .string(text),
-        "attachments": .array(attachments),
-      ],
+      "message": .object(message),
       "runtimeMode": .string(runtimeMode),
       "interactionMode": .string(interactionMode),
       "createdAt": now(),

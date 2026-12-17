@@ -7,6 +7,19 @@ public struct ShellState: Sendable {
 
   public init() {}
 
+  /// What the phone keeps on disk to draw the sidebar before the Mac answers.
+  public struct Cache: Codable, Sendable {
+    public var projects: [Project]
+    public var threads: [ThreadSummary]
+  }
+
+  public var cache: Cache { Cache(projects: Array(projects.values), threads: Array(threads.values)) }
+
+  public init(cache: Cache) {
+    projects = Dictionary(cache.projects.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+    threads = Dictionary(cache.threads.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+  }
+
   private struct Snapshot: Decodable {
     let projects: [Project]
     let threads: [ThreadSummary]
@@ -70,6 +83,37 @@ public struct ThreadState: Sendable {
   public private(set) var isLoaded = false
 
   public init() {}
+
+  /// A chat as it last looked, shown while the Mac sends the live copy.
+  public struct Cache: Codable, Sendable {
+    public var title: String
+    public var runtimeMode: String
+    public var interactionMode: String
+    public var messages: [Message]
+    public var activities: [Activity]
+    public var session: Session?
+    public var cacheReview: CacheReview?
+    public var modelSelection: ModelSelection?
+  }
+
+  public var cache: Cache {
+    Cache(
+      title: title, runtimeMode: runtimeMode, interactionMode: interactionMode, messages: messages,
+      activities: activities, session: session, cacheReview: cacheReview, modelSelection: modelSelection)
+  }
+
+  /// Counts as loaded so the chat draws at once; the live snapshot replaces it when it lands.
+  public init(cache: Cache) {
+    title = cache.title
+    runtimeMode = cache.runtimeMode
+    interactionMode = cache.interactionMode
+    messages = cache.messages
+    activities = cache.activities
+    session = cache.session
+    cacheReview = cache.cacheReview
+    modelSelection = cache.modelSelection
+    isLoaded = true
+  }
 
   public var isRunning: Bool {
     session?.status == "running" || session?.status == "starting" || session?.activeTurnId != nil

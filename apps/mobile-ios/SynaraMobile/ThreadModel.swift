@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SwiftUI
 import SynaraKit
 
 /// One open conversation: follows its stream and sends messages, approvals and stops.
@@ -25,13 +26,41 @@ final class ThreadModel {
   }
 
   /// Runs for as long as the view is on screen; cancelling it unsubscribes on the Mac.
+  /// The chat as it last looked draws from the phone's cache while the live copy loads.
   func follow() async {
+    let restore = Task {
+      guard let cached = await LocalStore.shared.thread(threadId), !state.isLoaded else { return }
+      state = ThreadState(cache: cached)
+    }
+    var receivedLive = false
     do {
       for try await item in connection.stream("orchestration.subscribeThread", payload: ["threadId": .string(threadId)]) {
+        restore.cancel()
         try state.apply(item)
+        receivedLive = true
+        scheduleSave()
       }
     } catch {
       if !Task.isCancelled { self.error = error.localizedDescription }
+    }
+    restore.cancel()
+    saveTask?.cancel()
+    saveTask = nil
+    // Leaving the chat keeps its latest state for next time.
+    if receivedLive, state.isLoaded { await LocalStore.shared.saveThread(threadId, state.cache) }
+  }
+
+  private var saveTask: Task<Void, Never>?
+
+  /// Streaming replies change the chat many times a second; write it at most every few seconds.
+  private func scheduleSave() {
+    guard saveTask == nil else { return }
+    saveTask = Task { [weak self] in
+      try? await Task.sleep(for: .seconds(3))
+      guard let self, !Task.isCancelled else { return }
+      saveTask = nil
+      guard state.isLoaded else { return }
+      await LocalStore.shared.saveThread(threadId, state.cache)
     }
   }
 
@@ -72,7 +101,8 @@ final class ThreadModel {
       try await connection.dispatch(
         Command.sendMessage(
           threadId: threadId, text: text, runtimeMode: sendRuntimeMode, interactionMode: state.interactionMode,
-          modelSelection: sendSelection, attachments: uploaded))
+          modelSelection: sendSelection, attachments: uploaded,
+          skills: SkillMention.mentioned(in: text, from: skills, provider: sendSelection?.provider ?? "")))
       draft = ""
       photos.removeAll { photo in sending.contains { $0.id == photo.id } }
     } catch {
@@ -228,6 +258,74 @@ final class ThreadModel {
 
   func reportPhotoError() {
     error = "Couldn't open one of the photos."
+  }
+
+  /// Shrinks each image and adds it to the next message, up to Synara's limit.
+  func attachPhotos(_ images: [Data?]) async {
+    var failed = false
+    for data in images {
+      guard photos.count < Self.maxPhotos else { break }
+      guard let data, let photo = await PendingPhoto.make(from: data) else {
+        failed = true
+        continue
+      }
+      withAnimation(Theme.quick) { photos.append(photo) }
+    }
+    if failed { reportPhotoError() }
+  }
+
+  // MARK: Skills
+
+  /// Skills the chat's agent can load in its project, fetched when the user first types "/".
+  private(set) var skills: [Skill] = []
+  private var skillsKey: String?
+
+  func loadSkills() async {
+    guard let selection = modelSelection, let cwd = workspaceRoot else { return }
+    let key = "\(selection.accountId)|\(cwd)"
+    guard skillsKey != key else { return }
+    skillsKey = key
+    var payload: [String: JSONValue] = [
+      "provider": .string(selection.provider), "cwd": .string(cwd), "threadId": .string(threadId),
+    ]
+    if let instanceId = selection.instanceId { payload["instanceId"] = .string(instanceId) }
+    do {
+      let value = try await connection.call("provider.listSkills", payload: .object(payload))
+      skills = try (value["skills"] ?? .null).decode([Skill].self).filter(\.enabled)
+    } catch {
+      // Try again next time the user types "/".
+      skillsKey = nil
+    }
+  }
+
+  private var skillPrefixProvider: String { modelSelection?.provider ?? "" }
+
+  /// What follows the "/" being typed, or nil when the user isn't naming a skill.
+  var skillQuery: String? { SkillMention.query(in: draft, provider: skillPrefixProvider) }
+
+  /// Names that start with the query first, then ones that contain it.
+  var skillSuggestions: [Skill] {
+    guard let query = skillQuery?.lowercased() else { return [] }
+    if query.isEmpty { return Array(skills.sorted { $0.name < $1.name }.prefix(30)) }
+    let matches = skills.filter { $0.name.lowercased().contains(query) || $0.title.lowercased().contains(query) }
+    return Array(
+      matches.sorted { left, right in
+        let l = left.name.lowercased().hasPrefix(query)
+        let r = right.name.lowercased().hasPrefix(query)
+        return l != r ? l : left.name < right.name
+      }.prefix(30))
+  }
+
+  func insert(_ skill: Skill) {
+    draft = SkillMention.complete(draft, with: skill, provider: skillPrefixProvider)
+  }
+
+  /// The "/" button: starts a skill mention at the end of the draft.
+  func startSkillMention() {
+    guard skillQuery == nil else { return }
+    let prefix = SkillMention.prefix(provider: skillPrefixProvider)
+    let needsSpace = draft.last.map { !$0.isWhitespace } ?? false
+    draft += (needsSpace ? " " : "") + prefix
   }
 
   private func upload(_ photo: PendingPhoto, number: Int) async throws -> JSONValue {

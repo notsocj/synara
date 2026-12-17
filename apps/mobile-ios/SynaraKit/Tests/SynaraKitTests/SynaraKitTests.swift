@@ -231,3 +231,62 @@ private func json(_ text: String) throws -> JSONValue {
   #expect(active.map(\.id) == ["a", "bb"])
   #expect(active.map(\.workStatus) == [.running, .needsYou])
 }
+
+// MARK: Skills and the local cache
+
+@Test func `skill mentions match whole words and complete the typed query`() {
+  let skills = [Skill(name: "emil-design-eng", path: "/s/emil"), Skill(name: "tdd", path: "/s/tdd")]
+  #expect(SkillMention.mentioned(in: "polish this /emil-design-eng please", from: skills, provider: "claudeAgent").map(\.name) == ["emil-design-eng"])
+  #expect(SkillMention.mentioned(in: "use $TDD", from: skills, provider: "codex").map(\.name) == ["tdd"])
+  #expect(SkillMention.mentioned(in: "/tddx and a/tdd", from: skills, provider: "codex").isEmpty)
+  #expect(SkillMention.mentioned(in: "/skill:tdd", from: skills, provider: "pi").map(\.name) == ["tdd"])
+
+  #expect(SkillMention.query(in: "fix it\n/em", provider: "claudeAgent") == "em")
+  #expect(SkillMention.query(in: "fix it", provider: "claudeAgent") == nil)
+  #expect(SkillMention.complete("fix it /em", with: skills[0], provider: "claudeAgent") == "fix it /emil-design-eng ")
+  #expect(SkillMention.complete("fix it", with: skills[1], provider: "claudeAgent") == "fix it /tdd ")
+  #expect(SkillMention.complete("", with: skills[1], provider: "pi") == "/skill:tdd ")
+}
+
+@Test func `a message sends the skills it names`() {
+  let command = Command.sendMessage(
+    threadId: "t", text: "/tdd", runtimeMode: "full-access", interactionMode: "default",
+    skills: [Skill(name: "tdd", path: "/s/tdd")])
+  #expect(command["message"]?["skills"] == [["name": "tdd", "path": "/s/tdd"]])
+  let plain = Command.sendMessage(threadId: "t", text: "hi", runtimeMode: "full-access", interactionMode: "default")
+  #expect(plain["message"]?["skills"] == nil)
+}
+
+@Test func `the local store keeps the shell and recent chats, and clears them`() async throws {
+  let url = URL.temporaryDirectory.appending(path: "synara-\(UUID().uuidString).sqlite")
+  defer { try? FileManager.default.removeItem(at: url) }
+  let store = LocalStore(url: url)
+
+  var shell = ShellState()
+  try shell.apply(
+    json(
+      #"{"kind":"snapshot","snapshot":{"projects":[{"id":"p","title":"P","workspaceRoot":"/p"}],"threads":[{"id":"t","projectId":"p","title":"T","runtimeMode":"full-access","updatedAt":"2026-01-01T00:00:00Z"}]}}"#
+    ))
+  await store.saveShell(shell.cache)
+  let restored = ShellState(cache: try #require(await store.shell()))
+  #expect(restored.projects["p"]?.workspaceRoot == "/p")
+  #expect(restored.threads["t"]?.title == "T")
+
+  var thread = ThreadState()
+  try thread.apply(
+    json(
+      #"{"kind":"snapshot","snapshot":{"thread":{"id":"t","projectId":"p","title":"T","runtimeMode":"full-access","messages":[{"id":"m","role":"user","text":"hi","turnId":null,"streaming":false,"createdAt":"2026-01-01T00:00:00Z"}],"activities":[{"id":"a","tone":"info","kind":"x","summary":"s","payload":{"k":1},"turnId":null,"createdAt":"2026-01-01T00:00:00Z"}],"session":null,"latestTurn":null}}}"#
+    ))
+  await store.saveThread("t", thread.cache)
+  let cachedThread = ThreadState(cache: try #require(await store.thread("t")))
+  #expect(cachedThread.isLoaded)
+  #expect(cachedThread.messages.map(\.text) == ["hi"])
+  #expect(cachedThread.activities.first?.payload["k"] == .number(1))
+
+  for index in 0..<(LocalStore.maxThreads + 5) { await store.saveThread("extra-\(index)", thread.cache) }
+  #expect(await store.thread("t") == nil)
+  #expect(await store.thread("extra-\(LocalStore.maxThreads + 4)") != nil)
+
+  await store.clear()
+  #expect(await store.shell() == nil)
+}

@@ -3,25 +3,25 @@ import Foundation
 // The few fields of Synara's orchestration types the phone shows. Unknown fields are ignored,
 // so newer servers keep decoding.
 
-public struct Project: Decodable, Identifiable, Hashable, Sendable {
+public struct Project: Codable, Identifiable, Hashable, Sendable {
   public let id: String
   public let title: String
   public let workspaceRoot: String
 }
 
-public struct Session: Decodable, Hashable, Sendable {
+public struct Session: Codable, Hashable, Sendable {
   public let status: String
   public let providerName: String?
   public let activeTurnId: String?
   public let lastError: String?
 }
 
-public struct LatestTurn: Decodable, Hashable, Sendable {
+public struct LatestTurn: Codable, Hashable, Sendable {
   public let turnId: String
   public let state: String
 }
 
-public struct ThreadSummary: Decodable, Identifiable, Hashable, Sendable {
+public struct ThreadSummary: Codable, Identifiable, Hashable, Sendable {
   public let id: String
   public let projectId: String
   public let title: String
@@ -53,7 +53,7 @@ public struct ThreadSummary: Decodable, Identifiable, Hashable, Sendable {
   public var isVisible: Bool { archivedAt == nil && deletedAt == nil }
 }
 
-public struct Message: Decodable, Identifiable, Hashable, Sendable {
+public struct Message: Codable, Identifiable, Hashable, Sendable {
   public let id: String
   public let role: String
   public var text: String
@@ -65,13 +65,13 @@ public struct Message: Decodable, Identifiable, Hashable, Sendable {
   public var textSegments: [TextSegment]? = nil
 }
 
-public struct TextSegment: Decodable, Hashable, Sendable {
+public struct TextSegment: Codable, Hashable, Sendable {
   public let startedAt: String
   public var text: String
 }
 
 /// An image or file sent with a message. Images are served by the bridge at `/attachments/<id>`.
-public struct Attachment: Decodable, Identifiable, Hashable, Sendable {
+public struct Attachment: Codable, Identifiable, Hashable, Sendable {
   public let type: String
   public let id: String
   public let name: String?
@@ -105,7 +105,7 @@ public struct TimelineRow: Identifiable, Hashable, Sendable {
   public let kind: Kind
 }
 
-public struct Activity: Decodable, Identifiable, Hashable, Sendable {
+public struct Activity: Codable, Identifiable, Hashable, Sendable {
   public let id: String
   public let tone: String
   public let kind: String
@@ -134,7 +134,7 @@ public struct ThreadDetail: Decodable, Sendable {
 
 /// Synara holds a message when resending a long Claude chat would re-read its whole context
 /// (the prompt cache expires after an hour). The user picks how to continue.
-public struct CacheReview: Decodable, Hashable, Sendable {
+public struct CacheReview: Codable, Hashable, Sendable {
   public let reviewId: String
   public let messageId: String
   public let status: String
@@ -142,7 +142,7 @@ public struct CacheReview: Decodable, Hashable, Sendable {
   public let createdAt: String?
   public let assessment: Assessment
 
-  public struct Assessment: Decodable, Hashable, Sendable {
+  public struct Assessment: Codable, Hashable, Sendable {
     public let contextTokens: Int?
     public let lastResponseAt: String?
   }
