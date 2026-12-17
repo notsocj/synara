@@ -99,6 +99,8 @@ function buildProviderContext(
 // picked up quickly. Instance scopes are pruned when their account is removed or disabled.
 const SNAPSHOT_CACHE_TTL_MS = 5 * 60 * 1000;
 const SNAPSHOT_CACHE_DEGRADED_TTL_MS = 60 * 1000;
+// Oldest healthy reading a failed refresh may fall back to (covers an overnight sleep).
+const MAX_STALE_FALLBACK_AGE_MS = 24 * 60 * 60 * 1000;
 
 interface CachedSnapshot {
   snapshot: ServerProviderUsageSnapshot;
@@ -225,13 +227,24 @@ async function getProviderUsageSnapshot(
       snapshotCacheGenerations.get(scope) === cacheGeneration
     ) {
       const current = snapshotCache.get(scope);
-      const hasFreshHealthySnapshot =
+      const healthyAgeMs =
         current?.credentialKey === credentialKey &&
-        snapshotCacheTtlMs(current.snapshot) === SNAPSHOT_CACHE_TTL_MS &&
-        ctx.nowMs - current.fetchedAtMs < SNAPSHOT_CACHE_TTL_MS;
+        snapshotCacheTtlMs(current.snapshot) === SNAPSHOT_CACHE_TTL_MS
+          ? ctx.nowMs - current.fetchedAtMs
+          : null;
       const fetchedFailedSnapshot = (enriched.status ?? "ok") === "error";
-      if (fetchedFailedSnapshot && hasFreshHealthySnapshot && current) {
-        return current.snapshot;
+      if (fetchedFailedSnapshot && current && healthyAgeMs !== null) {
+        if (healthyAgeMs < SNAPSHOT_CACHE_TTL_MS) return current.snapshot;
+        // After the Mac sleeps the cached reading is hours old and the first refreshes on the
+        // waking network fail. Re-serve it marked stale instead of blanking the panel to an error;
+        // the cache keeps the expired entry, so the next poll retries live.
+        if (healthyAgeMs < MAX_STALE_FALLBACK_AGE_MS) {
+          return {
+            ...current.snapshot,
+            stale: true,
+            detail: "Couldn't refresh usage. Showing the last reading.",
+          };
+        }
       }
       snapshotCache.set(scope, {
         snapshot: enriched,

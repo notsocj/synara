@@ -238,6 +238,8 @@ class AdmissionGate {
   }
 }
 
+// Long enough for one kernel SYN retransmit (~1s) before falling back to the next address.
+const HAPPY_EYEBALLS_ATTEMPT_TIMEOUT_MS = 2_500;
 const GLOBAL_MAX_CONCURRENT = 24;
 const GLOBAL_MAX_QUEUED = 96;
 const globalAdmission = new AdmissionGate(GLOBAL_MAX_CONCURRENT, GLOBAL_MAX_QUEUED);
@@ -416,6 +418,13 @@ async function requestHop(input: {
         method: input.method,
         headers: requestHeaders(input.headers),
         signal: input.signal,
+        // Node's Happy Eyeballs default (250ms) abandons an address before the kernel resends a
+        // lost SYN (~1s). On a lossy network, such as Wi-Fi right after the Mac wakes, with IPv6
+        // unreachable, that turns one dropped packet into a failed request.
+        // RequestOptions' types omit it, but Node forwards it to the socket connect.
+        ...({
+          autoSelectFamilyAttemptTimeout: HAPPY_EYEBALLS_ATTEMPT_TIMEOUT_MS,
+        } satisfies Pick<Net.TcpSocketConnectOpts, "autoSelectFamilyAttemptTimeout">),
         lookup: (_hostname, options, callback) => {
           invokePinnedDnsLookup(pinned, options, callback);
         },

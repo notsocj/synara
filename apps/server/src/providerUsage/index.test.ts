@@ -211,6 +211,38 @@ describe("collectProviderUsageSnapshots caching", () => {
     expect(polled[0]?.source).toBe("healthy");
   });
 
+  it("re-serves an older healthy reading as stale when a refresh fails, then retries live", async () => {
+    const afterSleepMs = NOW_MS + 8 * 60 * 60 * 1000;
+    fetchMock
+      .mockResolvedValueOnce(okSnapshot(NOW_MS, "healthy"))
+      .mockResolvedValueOnce({
+        ...okSnapshot(afterSleepMs, "network-down"),
+        status: "error",
+        detail: "Could not reach the Claude usage endpoint.",
+      })
+      .mockResolvedValueOnce(okSnapshot(afterSleepMs + 60_000, "recovered"));
+
+    await collectProviderUsageSnapshots(makeCtx(NOW_MS));
+    const afterWake = await collectProviderUsageSnapshots(makeCtx(afterSleepMs));
+    const nextPoll = await collectProviderUsageSnapshots(makeCtx(afterSleepMs + 60_000));
+
+    expect(afterWake[0]).toMatchObject({ source: "healthy", status: "ok", stale: true });
+    expect(nextPoll[0]?.source).toBe("recovered");
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("shows the error when the only healthy reading is over a day old", async () => {
+    fetchMock.mockResolvedValueOnce(okSnapshot(NOW_MS, "healthy")).mockResolvedValueOnce({
+      ...okSnapshot(NOW_MS, "network-down"),
+      status: "error",
+    });
+
+    await collectProviderUsageSnapshots(makeCtx(NOW_MS));
+    const later = await collectProviderUsageSnapshots(makeCtx(NOW_MS + 25 * 60 * 60 * 1000));
+
+    expect(later[0]?.status).toBe("error");
+  });
+
   it("replaces a healthy cache entry when refresh discovers authentication is required", async () => {
     fetchMock.mockResolvedValueOnce(okSnapshot(NOW_MS, "healthy")).mockResolvedValueOnce({
       ...okSnapshot(NOW_MS + 1_000, "auth-required"),
