@@ -33,6 +33,10 @@ export function ContextWindowMeter(props: {
   const radius = 6;
   const circumference = 2 * Math.PI * radius;
   const dashOffset = circumference - (display.normalizedPercentage / 100) * circumference;
+  const showProcessed =
+    (usage.totalProcessedTokens ?? null) !== null &&
+    (usage.totalProcessedTokens ?? 0) > usage.usedTokens;
+  const hasCost = cumulativeCostUsd !== null && cumulativeCostUsd !== undefined;
 
   return (
     <Popover
@@ -84,85 +88,81 @@ export function ContextWindowMeter(props: {
           </button>
         }
       />
-      <PopoverPopup tooltipStyle side="top" align="end" className="w-max max-w-none px-3 py-2">
-        <div className="space-y-1.5 leading-tight">
-          <div className="text-ui-sm font-medium text-muted-foreground">
-            {t("chat:sessionStatus_contextWindow")}
-          </div>
-          {pendingWindowLabel ? (
-            <div className="text-ui leading-snug text-muted-foreground">
-              {t("chat:sessionStatus_currentSessionLabel")}{" "}
-              {activeWindowLabel ?? t("common:common_unknown")}
+      <PopoverPopup tooltipStyle side="top" align="end" className="w-64 max-w-none px-3 py-2.5">
+        <div className="space-y-2.5 text-ui-xs leading-snug text-muted-foreground">
+          {/* Headline: label, percentage, and one bar for used vs. limit. */}
+          <section className="space-y-1.5">
+            <div className="flex items-baseline justify-between gap-3">
+              <span className="text-ui-sm font-medium text-foreground">
+                {t("chat:sessionStatus_contextWindow")}
+              </span>
+              <span className="text-ui-sm font-medium tabular-nums text-foreground">
+                {display.usedPercentageLabel ?? display.tokenUsageLabel}
+              </span>
             </div>
-          ) : null}
-          {display.usedPercentageLabel ? (
-            <div className="whitespace-nowrap text-ui leading-snug font-medium text-foreground">
-              <span>{display.usedPercentageLabel}</span>
-              {display.hasReliableTokenRatio ? (
-                <>
-                  <span className="mx-1">⋅</span>
-                  <span>{display.tokenUsageLabel}</span>
-                  <span>/</span>
-                  <span>
-                    {formatContextWindowTokens(usage.maxTokens)} {t("chat:contextUsed")}
-                  </span>
-                </>
-              ) : (
-                <span className="ml-1">{t("chat:contextUsed")}</span>
-              )}
+            {display.usedPercentageLabel ? (
+              <UsageBar percentage={display.normalizedPercentage} />
+            ) : null}
+            <div className="flex items-baseline justify-between gap-3">
+              <span className="tabular-nums">
+                {display.hasReliableTokenRatio && usage.maxTokens !== null
+                  ? `${display.tokenUsageLabel} / ${formatContextWindowTokens(usage.maxTokens)} ${t("chat:tokens")}`
+                  : `${display.tokenUsageLabel} ${t("chat:tokensUsedSoFar")}`}
+              </span>
+              {props.showClaudeCache && activeWindowLabel ? (
+                <span className="truncate" title={t("chat:theSessionSAutoCompactTargetCanBeLower")}>
+                  {t("chat:autoCompactTarget")} {activeWindowLabel}
+                </span>
+              ) : null}
             </div>
-          ) : (
-            <div className="text-ui leading-snug text-foreground">
-              {display.tokenUsageLabel} {t("chat:tokensUsedSoFar")}
-            </div>
-          )}
-          {usage.maxTokens !== null ? (
-            <div className="text-ui leading-snug text-muted-foreground">
-              {t("chat:activeContextLimit")} {formatContextWindowTokens(usage.maxTokens)}{" "}
-              {t("chat:tokens")}
-            </div>
-          ) : null}
-          {props.showClaudeCache && activeWindowLabel ? (
-            <div className="max-w-72 space-y-1 text-ui leading-snug text-muted-foreground">
+            {pendingWindowLabel ? (
               <div>
-                {t("chat:autoCompactTarget")} {activeWindowLabel}
+                {t("chat:sessionStatus_currentSessionLabel")}{" "}
+                {activeWindowLabel ?? t("common:common_unknown")} ·{" "}
+                {t("chat:sessionStatus_nextTurn")} {pendingWindowLabel}
               </div>
-              <p className="leading-relaxed">{t("chat:theSessionSAutoCompactTargetCanBeLower")}</p>
-            </div>
+            ) : null}
+            {usage.compactsAutomatically ? (
+              <div>{t("chat:automaticallyCompactsItsContextWhenNeeded")}</div>
+            ) : null}
+          </section>
+
+          {showProcessed || hasCost ? (
+            <dl className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-1 border-t border-[color:var(--color-border-light)] pt-2">
+              {showProcessed ? (
+                <>
+                  <dt>
+                    {usage.tokenAccountingVersion === 1
+                      ? t("chat:estimatedTotalProcessed")
+                      : t("chat:totalProcessed")}
+                  </dt>
+                  <dd className="text-right tabular-nums text-foreground">
+                    {formatContextWindowTokens(usage.totalProcessedTokens ?? null)}
+                  </dd>
+                </>
+              ) : null}
+              {hasCost ? (
+                <>
+                  <dt>{t("chat:sessionCostLabel")}</dt>
+                  <dd className="text-right tabular-nums text-foreground">
+                    {formatCostUsd(cumulativeCostUsd)}
+                  </dd>
+                </>
+              ) : null}
+            </dl>
           ) : null}
-          {pendingWindowLabel ? (
-            <div className="text-ui leading-snug text-muted-foreground">
-              {t("chat:sessionStatus_nextTurn")} {pendingWindowLabel}
-            </div>
-          ) : null}
-          {(usage.totalProcessedTokens ?? null) !== null &&
-          (usage.totalProcessedTokens ?? 0) > usage.usedTokens ? (
-            <div className="text-ui leading-snug text-muted-foreground">
-              {usage.tokenAccountingVersion === 1
-                ? t("chat:estimatedTotalProcessed")
-                : t("chat:totalProcessed")}
-              : {formatContextWindowTokens(usage.totalProcessedTokens ?? null)} {t("chat:tokens")}
-            </div>
-          ) : null}
-          {usage.compactsAutomatically ? (
-            <div className="text-ui leading-snug text-muted-foreground">
-              {t("chat:automaticallyCompactsItsContextWhenNeeded")}
-            </div>
-          ) : null}
-          {cumulativeCostUsd !== null && cumulativeCostUsd !== undefined ? (
-            <div className="text-ui leading-snug text-muted-foreground">
-              {t("chat:sessionCost")} {formatCostUsd(cumulativeCostUsd)}
-            </div>
-          ) : null}
+
           {usage.claudeCache || props.showClaudeCache ? (
             <ClaudeCacheDetails observation={usage.claudeCache ?? undefined} nowMs={nowMs} />
           ) : null}
+
           {props.compactAction ? (
-            <div className="max-w-72 space-y-1.5 border-t border-[color:var(--color-border-light)] pt-2">
+            <div className="flex items-center gap-2.5 border-t border-[color:var(--color-border-light)] pt-2">
               <Button
                 type="button"
                 variant="outline"
-                size="sm"
+                size="xs"
+                className="shrink-0"
                 disabled={
                   props.compactAction.disabledReason !== null || props.compactAction.isSubmitting
                 }
@@ -174,7 +174,7 @@ export function ContextWindowMeter(props: {
                   ? t("chat:startingCompaction")
                   : t("chat:compactNow")}
               </Button>
-              <p className="text-ui leading-relaxed text-muted-foreground">
+              <p className="min-w-0 leading-snug">
                 {props.compactAction.disabledReason ??
                   t("chat:compactionProcessesThisConversationAndConsumesUsageLaterTurns")}
               </p>
@@ -183,5 +183,20 @@ export function ContextWindowMeter(props: {
         </div>
       </PopoverPopup>
     </Popover>
+  );
+}
+
+/** Thin used-vs-limit bar; turns amber near the limit and red when nearly full. */
+function UsageBar({ percentage }: { percentage: number }) {
+  const tone =
+    percentage >= 90 ? "bg-destructive" : percentage >= 70 ? "bg-warning" : "bg-foreground/80";
+  return (
+    <div className="h-1.5 overflow-hidden rounded-full bg-[var(--color-text-foreground-tertiary)]/30">
+      {/* scaleX instead of width so value changes animate on the compositor. */}
+      <div
+        className={`h-full w-full origin-left rounded-full ${tone} transition-transform duration-300 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none`}
+        style={{ transform: `scaleX(${percentage / 100})` }}
+      />
+    </div>
   );
 }

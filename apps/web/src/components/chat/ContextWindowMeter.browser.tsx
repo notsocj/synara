@@ -47,6 +47,6 @@ it("shows Auto as applied with the 967k runtime threshold and no pending Auto", 
   );
   await page.getByRole("button", { name: "Context window 52% used" }).click();
   await expect.element(page.getByText("Auto-compact target: Auto")).toBeVisible();
-  await expect.element(page.getByText("Active context limit: 967k tokens")).toBeVisible();
+  await expect.element(page.getByText("500k / 967k tokens")).toBeVisible();
   await expect.element(page.getByText("Next turn:", { exact: false })).not.toBeInTheDocument();
 });
